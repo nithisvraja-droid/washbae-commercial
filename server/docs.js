@@ -40,7 +40,11 @@ function party(doc, label, p, y, w = 270) {
 function table(doc, cols, rows, y, { size = 9, bottom = 60, sum } = {}) {
   const W = cols.reduce((t, c) => t + c.w, 0);
   const cell = (s, x, yy, c, o = {}) => put(doc, s, x + 5, yy, { size, w: c.w - 10, align: c.a, ...o });
-  const heading = () => { doc.rect(M, y, W, 20).fill(TINT); let x = M; cols.forEach((c) => { cell(c.t, x, y + 6, c, { size: size - 0.8, color: SOFT, b: 1, one: 1 }); x += c.w; }); y += 20; };
+  // Long item names wrap in the heading: "Bed sheet single" and "Bed sheet double" must never look the same.
+  const heading = () => {
+    doc.font('b').fontSize(size - 0.8); const h = Math.max(...cols.map((c) => doc.heightOfString(c.t, { width: c.w - 10, lineGap: 1.5 }))) + 10;
+    doc.rect(M, y, W, h).fill(TINT); let x = M; cols.forEach((c) => { cell(c.t, x, y + 6, c, { size: size - 0.8, color: SOFT, b: 1 }); x += c.w; }); y += h;
+  };
   heading();
   const draw = (r, o) => {
     doc.font(o?.b ? 'b' : 'r').fontSize(size);
