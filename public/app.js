@@ -1,0 +1,50 @@
+// Washbae Commercial: shell, login and page switching. No build step.
+import { $, view, esc, api, post, act, store, ICON, today, toast, on401, newPage } from './lib.js';
+import { state, isOwner, t, loadBoot, queue, syncQueue, showSync, labourHome, entryForm, mine, entryPage, setLang } from './entry.js';
+import * as O from './owner.js';
+import * as M from './money.js';
+import * as A from './admin.js';
+
+const OWNER_MENU = ['#Every day', ['today', 'Today', 'both'], ['in', 'Inward', 'x'], ['out', 'Outward', 'x'], ['entries', 'Entries', 'both'], '#Sales', ['bills', 'Bills', 'both'], ['hotels', 'Hotels', 'both'], ['payments', 'Money received', 'x'], ['dues', 'Dues', 'x'],
+  '#Costs', ['expenses', 'Expenses', 'x'], ['salary', 'Labour salary', 'x'], ['stock', 'Raw materials', 'x'], ['cashbook', 'Cash and bank', 'x'], '#Business', ['reports', 'Reports and GST', 'x'], ['items', 'Items and rates', 'x'], ['people', 'Labour logins', 'x'], ['settings', 'Settings', 'x'], ['activity', 'Activity log', 'x'], ['more', 'More', 'm']];
+const PAGES = { today: O.dashboard, entries: O.entries, entry: entryPage, hotels: O.hotels, hotel: O.hotel, bills: O.bills, draft: O.draft, bill: O.bill, register: O.register, payments: M.payments, dues: M.dues, expenses: M.expenses, salary: M.salary, stock: M.stock, cashbook: M.cashbook, reports: M.reports, items: A.items, people: A.people, settings: A.settings, activity: A.activity, more: A.more, in: (id) => entryForm('in', id), out: (id) => entryForm('out', id) };
+const PARENT = { entry: 'entries', hotel: 'hotels', register: 'hotels', draft: 'bills', bill: 'bills' };
+
+function shell(page) {
+  const on = Boolean(state.user), own = isOwner(); $('#top').classList.toggle('hidden', !on); $('#nav').classList.toggle('hidden', !on); document.body.classList.toggle('shell', on); document.body.classList.toggle('labour', on && !own); if (!on) return;
+  const lang = $('#lang'); lang.classList.toggle('hidden', own); lang.textContent = state.lang === 'ta' ? 'English' : 'தமிழ்'; $('#logout').textContent = own ? 'Log out' : t('Log out'); $('#gsearch').classList.toggle('off', !own);
+  const cur = PARENT[page] || page; const menu = own ? OWNER_MENU : [['home', t('Home'), 'both'], ['in', t('Pickup'), 'both'], ['out', t('Delivery'), 'both'], ['mine', t('My entries'), 'both']]; const phone = menu.filter((m) => Array.isArray(m) && m[2] !== 'x').map((m) => m[0]); const icon = { home: 'today', mine: 'entries' };
+  $('#nav').innerHTML = `<a class="sbrand" href="#/"><img src="/brand/washbae-wordmark.png" alt="Washbae"></a><div class="sshop"><b>${esc(state.shop.shopName || 'Washbae Commercial')}</b><span>Commercial laundry</span></div>${menu.map((m) => { if (typeof m === 'string') return `<div class="sect">${m.slice(1)}</div>`; const [k, label, where] = m; const here = where === 'm' ? !phone.includes(cur) || cur === 'more' : cur === k; return `<a href="#/${k === 'home' ? '' : k}" class="${here ? 'on' : ''} ${where === 'both' ? '' : where}" ${here ? 'aria-current="page"' : ''}>${ICON[icon[k] || k] || ''}<span>${label}</span></a>`; }).join('')}<div class="sfoot"><span class="av">${esc(state.user.name.slice(0, 1).toUpperCase())}</span><span><b>${esc(state.user.name)}</b><small>${own ? 'Owner' : 'Labour'}</small></span></div>`;
+  $('#today').textContent = new Date().toLocaleDateString('en-IN', { timeZone: 'Asia/Kolkata', weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' }); showSync();
+}
+async function route() {
+  newPage(); document.querySelectorAll('dialog').forEach((d) => d.close()); const [, page = '', arg, arg2] = location.hash.split('?')[0].split('/');
+  if (!state.user) { shell(''); return login(); }
+  const own = isOwner(); const name = own ? (PAGES[page] ? page : 'today') : ['in', 'out', 'mine', 'entry'].includes(page) ? page : 'home'; shell(name === 'home' ? 'home' : name); window.scrollTo(0, 0);
+  view.innerHTML = '<p class="empty">Loading…</p>';
+  try { await (own ? PAGES[name] : { home: labourHome, in: PAGES.in, out: PAGES.out, mine, entry: entryPage }[name])(arg, arg2); } catch (e) { view.innerHTML = `<div class="empty"><p>${esc(e.message)}</p><button class="btn" type="button" id="again">Try again</button></div>`; $('#again').onclick = route; }
+}
+export { route };
+state.reload = route;
+window.addEventListener('hashchange', route);
+
+function login() {
+
+  view.innerHTML = `<div class="loginwrap"><section class="loginbrand"><img src="/brand/washbae-logo-light.png" alt="Washbae" class="lbl"><div><p class="lt">Commercial laundry</p><ul><li>Hotel pickups and deliveries, counted item by item</li><li>Delivery challans that become one GST bill at month end</li><li>Daily cash bills, ledger, dues and collections</li><li>Materials, salary, rent, EB and profit</li></ul></div><small>${esc(state.shop.shopName || 'Washbae Commercial')}</small></section>
+    <div class="login"><img class="loginlogo" src="/brand/washbae-logo.png" alt="Washbae"><h1>Sign in</h1><p class="kicker">Commercial laundry. Enter your PIN <span lang="ta">(உங்கள் PIN)</span></p><form class="card" id="f"><div class="field"><label for="pin">PIN</label><input id="pin" class="pin" type="password" inputmode="numeric" autocomplete="current-password" maxlength="12" required></div><p id="err" class="serr" role="alert"></p><button class="btn primary block">Log in</button></form></div></div>`;
+  $('#pin').focus(); $('#f').onsubmit = (e) => { e.preventDefault(); act(async () => { $('#err').textContent = ''; try { await post('/api/login', { pin: $('#pin').value }); } catch (x) { $('#err').textContent = x.message; $('#pin').select(); return; } await session(); if (location.hash.length > 2 && isOwner()) await route(); else if (location.hash === '#/' || !location.hash) await route(); else location.hash = '#/'; syncQueue(); }); };
+}
+async function session() {
+  try { const s = await api('/api/session'); state.user = s.user; state.shop = s.shop || {}; if (s.user) store.set('wc-session', { user: s.user, shop: s.shop }); else store.del('wc-session'); } catch (e) { const c = store.get('wc-session', null); if (!e.offline || !c) { if (e.offline) toast(e.message, true); return; } state.user = c.user; state.shop = c.shop || {}; }
+  if (state.user) await loadBoot().catch(() => {});
+}
+on401.fn = () => { state.user = null; store.del('wc-session'); if (!$('#pin')) route(); };
+$('#logout').onclick = () => act(async () => { const n = queue().length; if (n && !confirm(`${n} entries on this phone are not sent yet. They stay here and are sent after the next login. Log out?`)) return; await post('/api/logout'); state.user = null; store.del('wc-session'); if (location.hash === '#/' || !location.hash) route(); else location.hash = '#/'; });
+$('#lang').onclick = () => { setLang(state.lang === 'ta' ? 'en' : 'ta'); route(); };
+$('#themebtn').onclick = () => window.wbTheme?.toggle();
+$('#gsearch').onsubmit = (e) => { e.preventDefault(); act(async () => { const q = $('#gq').value.trim(); if (!q) return; $('#gq').blur(); await O.search(q); }); };
+document.addEventListener('keydown', (e) => { if (e.key === '/' && !/^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement?.tagName) && isOwner() && !$('dialog[open]')) { e.preventDefault(); $('#gq').focus(); } });
+let shownWide = innerWidth >= 1100; addEventListener('resize', () => { if (shownWide !== innerWidth >= 1100) { shownWide = !shownWide; if (state.user && !/^#\/(in|out)/.test(location.hash) && !$('dialog[open]')) route(); } });
+addEventListener('online', () => syncQueue()); setInterval(() => syncQueue(), 30000); let shownDay = today(); setInterval(() => { if (today() !== shownDay) { shownDay = today(); if (state.user && !/^#\/(in|out)/.test(location.hash)) route(); } }, 60000);
+if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('/sw.js').catch(() => {});
+await session(); await route(); syncQueue();

@@ -1,0 +1,28 @@
+{
+  "name": "washbae-commercial",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Washbae Commercial: hotel linen inward and outward, delivery challans, GST and cash bills, ledger, expenses",
+  "type": "module",
+  "scripts": {
+    "start": "node server/index.js",
+    "dev": "node --import ./tests/memdb.mjs server/index.js",
+    "test": "node --test tests/*.test.js",
+    "e2e": "playwright test"
+  },
+  "engines": { "node": ">=20" },
+  "dependencies": {
+    "compression": "^1.7.5",
+    "cookie-parser": "^1.4.7",
+    "exceljs": "^4.4.0",
+    "express": "^4.21.2",
+    "express-rate-limit": "^7.4.1",
+    "mongoose": "^8.9.0",
+    "pdfkit": "^0.15.2",
+    "qrcode": "^1.5.4"
+  },
+  "devDependencies": {
+    "@playwright/test": "^1.66.1",
+    "mingo": "^7.2.8"
+  }
+}

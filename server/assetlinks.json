@@ -1,0 +1,4 @@
+{
+  "note": "SHA-256 of the test key (android/test-key.p12). The Play Store key goes in ANDROID_SHA256 on Render.",
+  "fingerprints": ["7B:25:DE:0E:87:6A:A2:30:A1:8C:CD:70:69:E6:BC:4B:4A:1B:7B:65:A7:A8:7A:F8:E7:38:3A:21:D9:6C:5D:38"]
+}

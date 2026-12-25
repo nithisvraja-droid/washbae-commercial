@@ -1,0 +1,7 @@
+node_modules/
+test-results/
+playwright-report/
+.env
+android/.gradle/
+android/app/build/
+android/build/
