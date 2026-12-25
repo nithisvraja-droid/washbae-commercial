@@ -1,11 +1,14 @@
 // Puts a downloaded backup into a database. node scripts/restore.mjs backup.json [--check] [--replace]
 // MONGODB_URI and DB_NAME say where. It refuses a database that already has entries unless --replace is given.
 import { readFileSync } from 'node:fs';
-import { randomBytes } from 'node:crypto';
+import { createDecipheriv, pbkdf2Sync, randomBytes } from 'node:crypto';
+import { gunzipSync } from 'node:zlib';
 import mongoose from 'mongoose';
 import { ALL, Settings } from '../server/models.js';
 const [file, ...flags] = process.argv.slice(2); const { EJSON } = mongoose.mongo.BSON;
-const data = EJSON.parse(readFileSync(file, 'utf8')); if (data.app !== 'washbae-commercial' || !data.complete) throw new Error('This is not a complete Washbae Commercial backup');
+// A copy kept on GitHub (.json.gz.enc, inside the zip you download there) is opened with BACKUP_KEY.
+const open = (b) => { const k = pbkdf2Sync(process.env.BACKUP_KEY || '', b.subarray(8, 16), 200000, 48, 'sha256'); const d = createDecipheriv('aes-256-cbc', k.subarray(0, 32), k.subarray(32)); try { return gunzipSync(Buffer.concat([d.update(b.subarray(16)), d.final()])); } catch { throw new Error('BACKUP_KEY does not open this file'); } };
+const raw = readFileSync(file); const data = EJSON.parse((file.endsWith('.enc') ? open(raw) : raw).toString('utf8')); if (data.app !== 'washbae-commercial' || !data.complete) throw new Error('This is not a complete Washbae Commercial backup');
 for (const k of Object.keys(ALL)) console.log(`${k}: ${data[k].length}`);
 if (!flags.includes('--check')) {
   await mongoose.connect(process.env.MONGODB_URI, { dbName: process.env.DB_NAME || 'washbae_commercial' });

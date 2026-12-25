@@ -44,3 +44,6 @@ body.pub main { max-width: 520px; padding-top: 34px; } .publogo { display: block
 .moregrid + .kicker { margin-top: 18px; text-align: center; }
 .card.actions { margin-top: 0; } .card.actions > p { margin: 4px 0 0; }
 .toast[popover] { inset: 74px auto auto 50%; margin: 0; border: 0; overflow: visible; }
+
+.keybox{font-family:ui-monospace,Menlo,Consolas,monospace;overflow-wrap:anywhere;user-select:all;padding:12px 14px;border:1px solid var(--line);border-radius:12px}
+#bkp details{margin-top:12px}#bkp summary{cursor:pointer;padding:8px 0;color:var(--muted)}

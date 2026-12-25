@@ -3,11 +3,12 @@ import compression from 'compression';
 import cookieParser from 'cookie-parser';
 import rateLimit from 'express-rate-limit';
 import mongoose from 'mongoose';
-import { createHmac, createHash, timingSafeEqual } from 'node:crypto';
+import { createHmac, createHash, randomBytes, timingSafeEqual } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { existsSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { audit, verifyAudit } from './audit.js';
+import * as B from './backup.js';
 import { ALL, User, Settings, Item, Hotel, Entry, Bill, Payment, Credit, Supplier, Worker, Attendance, Expense, Material, MaterialUse, CashEntry, AuditLog, ErrorLog, Counter, creditNo, paymentNo, expenseNo, cashNo } from './models.js';
 import * as C from './core.js';
 import { InputError, today, addDays, addMonths, monthOf, monthStart, monthEnd, showDay, showMonth, rupees, text, money, optMoney, q2 } from './core.js';
@@ -366,7 +367,7 @@ app.get('/api/dashboard', owner, wrap(async (req, res) => {
     collectedToday: sum(paid.filter((p) => p.date === on), 'amountPaise'), cashToday: sum(paid.filter((p) => p.date === on && p.mode === 'cash'), 'amountPaise'), collectedMonth: sum(paid, 'amountPaise'), expensesMonth: sum(exp, 'totalPaise'), billedMonth: sum(bills.filter((b) => b.date >= monthStart(m)), 'totalPaise'), unbilled: sum(todo, 'taxablePaise'), due: sum(acc, 'duePaise'), late: sum(acc, 'latePaise'),
     cashBills: todo.filter((g) => g.type === 'daily'), monthBills: todo.filter((g) => g.type === 'monthly' && (g.period < m || on === monthEnd(m))), missingRates: [...new Set(todo.flatMap((g) => g.missing.map((x) => `${g.name}: ${x}`)))], asks, unsent: bills.filter((b) => !b.sentAt && b.balancePaise > 0).map((b) => ({ _id: b._id, no: b.no, name: b.name, totalPaise: b.totalPaise })).slice(-20), lateBills: bills.filter((b) => b.late > 0).sort((a, b) => b.late - a.late).slice(0, 8),
     fixed: (s.fixed || []).filter((x) => dayNo >= (x.dueDay || 1) && !exp.some((e) => e.category === x.category)).map((x) => ({ ...x, label: C.categoryName(x.category) })), lowStock: mats.filter((x) => x.active && x.lowAt > 0 && x.left <= x.lowAt).map((x) => ({ name: x.name, left: x.left, unit: x.unit })),
-    backup: s.lastBackupAt || null, setup: { gstin: Boolean(s.gstin), address: Boolean(s.address), hotels: hotels.length, labour: await User.countDocuments({ role: 'labour', active: true }) }, notSeen: hotels.filter((h) => !seen.has(String(h._id))).length, prevMonth: prev,
+    backup: s.lastBackupAt || null, outside: s.keptOutsideAt || null, copy: (await B.copies())[0]?.at || null, setup: { gstin: Boolean(s.gstin), address: Boolean(s.address), hotels: hotels.length, labour: await User.countDocuments({ role: 'labour', active: true }) }, notSeen: hotels.filter((h) => !seen.has(String(h._id))).length, prevMonth: prev,
     days: Array.from({ length: 14 }, (_, i) => { const d = addDays(start, i); const l = last.filter((e) => e.date === d); return { date: d, in: pcs(l.filter((e) => e.kind === 'in')), out: pcs(l.filter((e) => e.kind === 'out')) }; }), recent: last.slice(0, 8).map((e) => entryView(req, e)),
   });
 }));
@@ -381,7 +382,7 @@ app.patch('/api/users/:id', owner, wrap(async (req, res) => {
   if (req.body?.name !== undefined) u.name = text(req.body.name, 40, 'the name', true); if (req.body?.active !== undefined) u.active = Boolean(req.body.active); if (req.body?.pin) { const key = pinKey(PIN(req.body.pin)); if (await User.exists({ pinKey: key, _id: { $ne: u._id } })) throw new InputError('Choose a different PIN'); u.pinKey = key; }
   await u.save(); log(req, req.body?.pin ? 'Labour PIN changed' : 'Labour login changed', 'setup', u.name, u.active ? '' : 'Switched off'); res.json(userView(u));
 }));
-app.get('/api/settings', owner, wrap(async (req, res) => { const { secret, ...s } = await shop(); res.json(s); }));
+app.get('/api/settings', owner, wrap(async (req, res) => { res.json(B.openSettings(await shop())); }));
 app.patch('/api/settings', owner, wrap(async (req, res) => {
   const b = req.body || {}; const set = {}; const put = (k, fn, to = k) => { if (b[k] !== undefined) set[to] = fn(b[k]); };
   put('shopName', (v) => text(v, 60, 'the business name', true)); put('address', (v) => text(v, 200, 'address')); put('phone', C.contactNo); put('email', (v) => { const e = text(v, 80, 'email'); if (e && !/^\S+@\S+\.\S+$/.test(e)) throw new InputError('Enter a valid email'); return e; }); put('gstin', C.gstin);
@@ -390,20 +391,35 @@ app.patch('/api/settings', owner, wrap(async (req, res) => {
   put('creditDays', (v) => { const n = Number(v); if (!Number.isInteger(n) || n < 0 || n > 180) throw new InputError('Days to pay must be 0 to 180'); return n; });
   if (b.books) { set['books.startDate'] = b.books.startDate ? C.day(b.books.startDate) : ''; set['books.openingCashPaise'] = optMoney(b.books.openingCash, 'opening cash'); set['books.openingBankPaise'] = optMoney(b.books.openingBank, 'opening bank balance'); }
   if (b.fixed) set.fixed = b.fixed.slice(0, 20).filter((x) => C.CATEGORIES.some((c) => c[0] === x.category)).map((x) => ({ category: x.category, amountPaise: optMoney(x.amount, 'amount'), dueDay: Math.min(28, Math.max(1, Number(x.dueDay) || 1)) }));
-  const was = await shop(); await Settings.updateOne({ _id: 'shop' }, { $set: set }); resetShop(); log(req, 'Settings changed', 'setup', '', Object.keys(set).join(', '), ...[was, set].map((x) => Object.fromEntries(Object.keys(set).filter((k) => !k.includes('.')).map((k) => [k, x[k]])))); const { secret, ...s } = await shop(); res.json(s);
+  const was = await shop(); await Settings.updateOne({ _id: 'shop' }, { $set: set }); resetShop(); log(req, 'Settings changed', 'setup', '', Object.keys(set).join(', '), ...[was, set].map((x) => Object.fromEntries(Object.keys(set).filter((k) => !k.includes('.')).map((k) => [k, x[k]])))); res.json(B.openSettings(await shop()));
 }));
 app.get('/api/activity', owner, wrap(async (req, res) => { const f = {}; if (req.query.kind) f.kind = String(req.query.kind); if (req.query.before) f.seq = { $lt: Number(req.query.before) }; res.json(await AuditLog.find(f).sort({ seq: -1 }).limit(60).select('-hash -prevHash').lean()); }));
 app.get('/api/activity/check', owner, wrap(async (req, res) => res.json(await verifyAudit())));
-app.get('/api/export/backup.json', owner, wrap(async (req, res) => {
-  const { EJSON } = mongoose.mongo.BSON; file(res, `Washbae Commercial backup ${today()}.json`, 'application/json'); const { secret, ...s } = await Settings.findById('shop').lean(); res.write(`{"app":"washbae-commercial","madeAt":"${new Date().toISOString()}","settings":${EJSON.stringify(s)}`);
-  for (const [name, Model] of Object.entries(ALL)) { res.write(`,"${name}":[`); let after = null, first = true; for (;;) { const page = await Model.find(after ? { _id: { $gt: after } } : {}).sort({ _id: 1 }).limit(500).select(name === 'users' ? '-pinKey' : '').lean(); if (!page.length) break; res.write((first ? '' : ',') + page.map((d) => EJSON.stringify(d)).join(',')); first = false; after = page.at(-1)._id; } res.write(']'); }
-  res.end(',"complete":true}'); await Settings.updateOne({ _id: 'shop' }, { $set: { lastBackupAt: new Date() } }); resetShop(); log(req, 'Backup downloaded', 'export');
+// The owner downloads it, or the nightly GitHub job does with the backup key.
+const backupKey = wrap(async (req, res, next) => {
+  const key = /^Bearer (.{20,100})$/.exec(req.get('authorization') || '')?.[1]; if (!key) return owner(req, res, next);
+  const s = await Settings.findById('shop').lean(); if (s.backupKeyHash && same(createHash('sha256').update(key).digest('hex'), s.backupKeyHash)) { req.byKey = true; return next(); }
+  res.status(401).json({ error: 'Wrong backup key' });
+});
+app.get('/api/export/backup.json', rateLimit({ windowMs: 3600000, max: lim(30) }), backupKey, wrap(async (req, res) => {
+  file(res, `Washbae Commercial backup ${today()}.json`, 'application/json'); for await (const t of B.backupText()) res.write(t); res.end();
+  await Settings.updateOne({ _id: 'shop' }, { $set: { [req.byKey ? 'keptOutsideAt' : 'lastBackupAt']: new Date() } }); resetShop();
+  audit({ action: req.byKey ? 'Backup kept on GitHub' : 'Backup downloaded', kind: 'export', by: req.byKey ? { name: 'Nightly job', role: 'system' } : { id: req.user._id, name: req.user.name, role: req.user.role }, ip: req.ip });
+}));
+app.get('/api/backups', owner, wrap(async (req, res) => { const s = await shop(); res.json({ list: (await B.copies()).map(({ sha, parts, ...b }) => b), key: Boolean(s.backupKeyHash), outsideAt: s.keptOutsideAt || null, downloadedAt: s.lastBackupAt || null }); }));
+app.post('/api/backups', owner, rateLimit({ windowMs: 3600000, max: lim(6), message: { error: 'Enough copies for now. Try again in an hour.' } }), wrap(async (req, res) => { const { sha, parts, ...b } = (await B.makeCopy('by hand', { ...me(req), role: 'owner' })).toObject(); res.status(201).json(b); }));
+app.get('/api/backups/:id.json', owner, wrap(async (req, res) => { const b = (await B.copies()).find((x) => x._id === req.params.id); if (!b) throw new InputError('This copy is not here any more', { status: 404 }); const t = await B.readCopy(b); file(res, `Washbae Commercial backup ${b.day}.json`, 'application/json'); res.send(t); log(req, 'Backup downloaded', 'export', b.day); }));
+// Shown once and stored only as a fingerprint. A new key replaces the old one.
+app.post('/api/backup-key', owner, wrap(async (req, res) => {
+  if (pinKey(String(req.body?.pin || '').trim()) !== req.user.pinKey) throw new InputError('Wrong PIN');
+  const key = randomBytes(32).toString('base64url'); await Settings.updateOne({ _id: 'shop' }, { $set: { backupKeyHash: createHash('sha256').update(key).digest('hex') } }); resetShop(); log(req, 'Backup key made', 'setup'); res.status(201).json({ key });
 }));
 // Once, before the first real month: removes what was typed in while trying the app. Hotels, rates, items and logins stay.
 const TRIAL_MAX = 60;
 app.post('/api/fresh-start', owner, rateLimit({ windowMs: 3600000, max: lim(8) }), wrap(async (req, res) => {
   const s = await shop(); if (s.wentLiveAt) throw new InputError('This was already done once. Real records are never deleted from the app.'); if (String(req.body?.confirm || '').trim().toUpperCase() !== 'START FRESH') throw new InputError('Type START FRESH to confirm'); if (pinKey(String(req.body?.pin || '').trim()) !== req.user.pinKey) throw new InputError('Wrong PIN');
   if (await Bill.countDocuments() > TRIAL_MAX) throw new InputError(`There are more than ${TRIAL_MAX} bills here. That is more than a trial, so nothing was deleted.`);
+  await B.makeCopy('before clearing', { ...me(req), role: 'owner' }); // even this can be undone
   for (const M of [Entry, Bill, Payment, Credit, Expense, MaterialUse, CashEntry, Attendance, Counter]) await M.deleteMany({}); await Settings.updateOne({ _id: 'shop' }, { $set: { wentLiveAt: new Date() } }); resetShop(); log(req, 'Trial data cleared', 'setup', '', 'The app starts for real'); res.json({ ok: true });
 }));
 

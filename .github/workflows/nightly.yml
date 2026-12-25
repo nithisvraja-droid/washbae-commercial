@@ -1,0 +1,45 @@
+# Every night at about a quarter past two in India: wakes the sleeping server, so it makes its nightly copy, and checks that it did.
+# Once BACKUP_KEY is added (Settings, Backup in the app), it also keeps a copy here for 90 days, encrypted with that key.
+# If a night fails, GitHub emails you. To open a copy: see README, Restoring a backup.
+name: Nightly backup
+on:
+  schedule: [{ cron: '45 20 * * *' }]
+  workflow_dispatch:
+permissions: { contents: read, actions: write }
+jobs:
+  backup:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      BACKUP_KEY: ${{ secrets.BACKUP_KEY }}
+      APP_URL: ${{ vars.APP_URL || 'https://washbae-commercial.onrender.com' }}
+    steps:
+      - name: Wake the server and wait for tonight's copy
+        run: |
+          DAY=$(TZ=Asia/Kolkata date -d '2 hours ago' +%F)
+          for i in $(seq 1 40); do
+            BODY=$(curl -sS --max-time 60 -H 'Accept: application/json' "$APP_URL/healthz" | head -c 300 | tr -d '\0' || true)
+            if echo "$BODY" | grep -q "\"copied\":\"$DAY\""; then echo "Copy for $DAY is made"; exit 0; fi
+            sleep 15
+          done
+          echo "::error::The server did not make a copy for $DAY."; exit 1
+      - name: Fetch and lock a copy
+        if: env.BACKUP_KEY != ''
+        run: |
+          curl -sS --fail --max-time 300 --retry 3 --retry-delay 20 --retry-all-errors -H "Authorization: Bearer $BACKUP_KEY" "$APP_URL/api/export/backup.json" -o backup.json
+          node -e 'const d = JSON.parse(require("fs").readFileSync("backup.json", "utf8")); if (d.app !== "washbae-commercial" || d.complete !== true) throw new Error("Not a complete backup")'
+          NAME="washbae-commercial-$(TZ=Asia/Kolkata date +%F)"; mkdir out
+          gzip -9 -c backup.json | openssl enc -aes-256-cbc -pbkdf2 -iter 200000 -salt -pass env:BACKUP_KEY -out "out/$NAME.json.gz.enc"
+          openssl enc -d -aes-256-cbc -pbkdf2 -iter 200000 -pass env:BACKUP_KEY -in "out/$NAME.json.gz.enc" | gunzip | cmp - backup.json
+          rm backup.json; echo "NAME=$NAME" >> "$GITHUB_ENV"
+      - uses: actions/upload-artifact@v4
+        if: env.BACKUP_KEY != ''
+        with: { name: '${{ env.NAME }}', path: out/, retention-days: 90 }
+      - name: Say so if there is no outside copy yet
+        if: env.BACKUP_KEY == ''
+        run: |
+          echo "::notice::The nightly copy is made. To keep one outside the database too, open Settings, Backup in the app and press Set up."
+      # GitHub stops schedules in a repository nobody has changed for 60 days. This starts that count again.
+      - name: Keep this schedule on
+        run: |
+          curl -sS --fail -X PUT -H "Authorization: Bearer ${{ github.token }}" -H 'Accept: application/vnd.github+json' "https://api.github.com/repos/$GITHUB_REPOSITORY/actions/workflows/nightly.yml/enable"

@@ -27,5 +27,10 @@ All in `server/core.js`, in whole paise, with tests. Bill numbers run per financ
 ## Checks
 `npm test` and `npx playwright test`. GitHub runs both on a real MongoDB at every push, and rehearses restoring a backup.
 
+## Backups
+Every night the app copies everything, reads the copy back to check it, and keeps two weeks of nights and the first copy of each month for a year (Settings, Backup). `.github/workflows/nightly.yml` wakes the sleeping server for this. For a copy outside the database too: press Set up there, and add the key as the repository secret `BACKUP_KEY`. The encrypted copies are then under Actions, Nightly backup, for 90 days.
+
 ## Restoring a backup
+For a copy from GitHub, unzip it and also give `BACKUP_KEY=...`; the file ends in `.json.gz.enc`.
+
 `MONGODB_URI=... DB_NAME=new_name node scripts/restore.mjs backup.json`, then point the app at that database. Labour PINs are not in backups and must be set again.

@@ -50,3 +50,12 @@ test('cash book carries balances forward and ignores what is before the books st
   const b = C.cashBook({ startDate: '2026-12-01', openingCash: 100, openingBank: 50, moves, from: '2026-12-02', to: '2026-12-02' }); assert.deepEqual(b.opening, { cash: 600, bank: 50 }); assert.deepEqual(b.closing, { cash: 400, bank: 250 }); assert.equal(b.cashOut, 200);
 });
 test('spreadsheet files cannot carry formulas typed by someone', () => { assert.match(C.csv([['=HYPERLINK("x")', '-5.00']]), /'=HYPERLINK/); assert.match(C.csv([['a', '-5.00']]), /,-5\.00/); });
+
+test('nightly copies: due from 2 in the morning, two weeks and one a month are kept', async () => {
+  const { dueDay, toDrop } = await import('../server/backup.js');
+  assert.equal(dueDay(new Date('2026-12-25T20:29:00Z')), '2026-12-25'); assert.equal(dueDay(new Date('2026-12-25T20:31:00Z')), '2026-12-26');
+  const list = []; for (let d = '2025-01-01'; d <= '2026-12-26'; d = C.addDays(d, 1)) list.push({ _id: d, day: d, at: new Date(d), bytes: 1000 });
+  const drop = new Set(toDrop(list, '2026-12-26')); const left = list.filter((b) => !drop.has(b._id)).map((b) => b.day);
+  assert.deepEqual(left.slice(-14), list.slice(-14).map((b) => b.day)); assert.ok(left.includes('2026-06-01')); assert.ok(!left.includes('2026-06-02')); assert.ok(!left.includes('2025-11-01')); assert.equal(left.length, 14 + 11 + 1);
+  const big = toDrop(list.map((b) => ({ ...b, bytes: 20 * 1024 * 1024 })), '2026-12-26'); assert.equal(list.length - big.length, 3);
+});

@@ -52,3 +52,9 @@ test('every owner screen opens cleanly and fits the phone', async ({ page, playw
   await page.goto('/#/expenses'); await page.getByRole('button', { name: 'Rent', exact: true }).click(); await page.getByRole('dialog').locator('[name=amount]').fill('18000'); await page.getByRole('dialog').getByRole('button', { name: 'Save' }).click(); await expect(page.locator('.toast')).toContainText('Expense saved'); await expect(page.locator('#xl')).toContainText('₹18,000');
   await page.goto('/#/salary'); await page.locator('.attrow .seg button', { hasText: 'Half' }).first().click(); await expect(page.locator('#wl')).toContainText('₹300'); expect(errors).toEqual([]);
 });
+
+test('backup: a copy is made and checked, and the outside key is shown once', async ({ page }) => {
+  await login(page, '4321'); await page.goto('/#/settings'); const card = page.locator('#bkp'); await card.getByRole('button', { name: 'Copy now' }).click(); await expect(page.locator('.toast')).toContainText('Copy made and checked'); await expect(card).toContainText('Last copy');
+  await card.getByRole('button', { name: /Set up|New key/ }).click(); await page.getByRole('dialog').locator('[name=pin]').fill('4321'); await page.getByRole('button', { name: 'Make the key' }).click(); await expect(page.locator('#thekey')).toHaveText(/^[\w-]{43}$/); expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  await page.getByRole('dialog').getByRole('button', { name: 'Close' }).click(); await expect(card).toContainText('The key is made'); await expect(card.getByRole('button', { name: 'New key' })).toBeVisible();
+});

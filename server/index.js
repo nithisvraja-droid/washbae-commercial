@@ -3,9 +3,9 @@ import mongoose from 'mongoose';
 const PORT = process.env.PORT || 3000;
 const missing = [['MONGODB_URI', 'the database link from MongoDB Atlas (the same one the retail app uses is fine; this app keeps its records in a database of its own)'], ['OWNER_PIN', 'the PIN you want to log in with, at least 4 digits']].filter(([k]) => !String(process.env[k] || '').trim());
 const version = String(process.env.RENDER_GIT_COMMIT || 'dev').slice(0, 7);
-const server = express(); let state = missing.length ? 'setup' : 'starting', appHandler = null, why = '';
+const server = express(); let copied = () => ''; let state = missing.length ? 'setup' : 'starting', appHandler = null, why = '';
 server.set('trust proxy', 1);
-server.get('/healthz', (req, res) => { const up = state === 'ready' && mongoose.connection.readyState === 1; res.status(state === 'starting' || (state === 'ready' && !up) ? 503 : 200).json({ ok: up, state, version }); });
+server.get('/healthz', (req, res) => { const up = state === 'ready' && mongoose.connection.readyState === 1; res.status(state === 'starting' || (state === 'ready' && !up) ? 503 : 200).json({ ok: up, state, version, copied: copied() }); });
 server.use((req, res, next) => (state === 'ready' ? appHandler(req, res, next) : next()));
 // Until the two secrets are filled in on Render, the site says exactly what is missing instead of failing.
 server.use(express.static(new URL('../public', import.meta.url).pathname, { index: false }));
@@ -18,6 +18,7 @@ if (!missing.length) (async function start(tries = 1) {
     if (process.env.MONGODB_URI !== 'memory') await mongoose.connect(process.env.MONGODB_URI, { dbName: process.env.DB_NAME || 'washbae_commercial', serverSelectionTimeoutMS: 15000, maxPoolSize: 10 });
     const M = await import('./models.js'); await Promise.all(Object.values(M.ALL).map((m) => m.init())); await M.seed();
     const { app, startAuth } = await import('./app.js'); await startAuth(); await (await import('./service.js')).repair();
+    const backup = await import('./backup.js'); backup.startBackups(); copied = backup.lastCopyDay;
     appHandler = app; state = 'ready'; console.log('Ready');
   } catch (e) {
     console.error('Start:', e.message); why = 'Check MONGODB_URI in Render, Environment, and that MongoDB Atlas allows connections from anywhere (Network Access).';

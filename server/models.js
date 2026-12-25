@@ -19,7 +19,7 @@ export const Settings = model('Settings', new Schema({
   upiId: { type: String, default: '' }, bank: { type: String, default: '' }, terms: { type: String, default: '' }, creditDays: { type: Number, default: 15 },
   books: { startDate: { type: String, default: '' }, openingCashPaise: { type: Number, default: 0 }, openingBankPaise: { type: Number, default: 0 } },
   fixed: [{ _id: false, category: String, name: String, amountPaise: Number, dueDay: Number }], // rent, EB...: reminded every month
-  wentLiveAt: Date, lastBackupAt: Date,
+  wentLiveAt: Date, lastBackupAt: Date, backupKeyHash: String, keptOutsideAt: Date,
 }, stamps));
 
 // What is washed. No starting prices: a made-up rate on a real bill is worse than a question.
@@ -111,4 +111,7 @@ export async function seed() {
   if (!(await Item.countDocuments())) for (const [i, [name, nameTa, unit = 'pc']] of STARTING_ITEMS.entries()) await Item.create({ name, nameTa, unit, sort: i + 1 });
   if (!(await Material.countDocuments())) for (const [name, unit] of STARTING_MATERIALS) await Material.create({ name, unit });
 }
+// Nightly copies. Not in ALL: a backup must not contain the backups.
+export const Backup = model('Backup', new Schema({ _id: String, day: String, why: { type: String, default: '' }, at: Date, bytes: Number, parts: Number, sha: String, counts: Schema.Types.Mixed, ok: Boolean }));
+export const BackupPart = model('BackupPart', new Schema({ backup: { type: String, index: true }, n: Number, data: String }));
 export const ALL = { users: User, items: Item, hotels: Hotel, entries: Entry, bills: Bill, payments: Payment, credits: Credit, suppliers: Supplier, workers: Worker, attendance: Attendance, expenses: Expense, materials: Material, materialuses: MaterialUse, cashentries: CashEntry, auditlogs: AuditLog, counters: Counter };
