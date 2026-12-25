@@ -1,4 +1,5 @@
 import { test, expect } from '@playwright/test';
+import http from 'node:http';
 const uniq = () => `${Date.now().toString().slice(-7)}${Math.floor(Math.random() * 90 + 10)}`;
 const login = async (page, pin) => { await page.goto('/'); await page.locator('#pin').fill(pin); await page.getByRole('button', { name: 'Log in' }).click(); await expect(page.locator('#nav')).toBeVisible(); };
 const owner = async (playwright, baseURL) => { const r = await playwright.request.newContext({ baseURL }); expect((await r.post('/api/login', { data: { pin: '4321' } })).ok()).toBeTruthy(); r.make = async (p, data, m = 'post') => { const x = await r[m](p, { data }); expect(x.ok(), await x.text()).toBeTruthy(); return x.json(); }; r.read = async (p) => { const x = await r.get(p); expect(x.ok(), await x.text()).toBeTruthy(); return x.json(); }; return r; };
@@ -57,4 +58,28 @@ test('backup: a copy is made and checked, and the outside key is shown once', as
   await login(page, '4321'); await page.goto('/#/settings'); const card = page.locator('#bkp'); await card.getByRole('button', { name: 'Copy now' }).click(); await expect(page.locator('.toast')).toContainText('Copy made and checked'); await expect(card).toContainText('Last copy');
   await card.getByRole('button', { name: /Set up|New key/ }).click(); await page.getByRole('dialog').locator('[name=pin]').fill('4321'); await page.getByRole('button', { name: 'Make the key' }).click(); await expect(page.locator('#thekey')).toHaveText(/^[\w-]{43}$/); expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
   await page.getByRole('dialog').getByRole('button', { name: 'Close' }).click(); await expect(card).toContainText('The key is made'); await expect(card.getByRole('button', { name: 'New key' })).toBeVisible();
+});
+
+// Stands in front of the real server the way the free host does: awake, asleep behind its own "loading" page, or holding every
+// request until the server is up. Held requests are delivered on waking, even those the phone has given up on.
+async function host(target) {
+  const held = []; const s = { mode: 'awake' }; const srv = http.createServer((q, r) => {
+    if (s.mode === 'loading') { r.writeHead(200, { 'content-type': 'text/html' }); return r.end('<title>Application loading</title><h1>APPLICATION LOADING</h1>'); }
+    const parts = []; q.on('data', (d) => parts.push(d)); q.on('error', () => {}); q.on('end', () => {
+      const pass = () => { const x = http.request(target + q.url, { method: q.method, headers: q.headers }, (a) => { if (!r.destroyed) r.writeHead(a.statusCode, a.headers); a.pipe(r); }); x.on('error', () => r.destroy()); x.end(Buffer.concat(parts)); };
+      if (s.mode === 'holding') held.push(pass); else pass();
+    }); return undefined;
+  }); await new Promise((ok) => { srv.listen(0, '127.0.0.1', ok); }); s.url = `http://127.0.0.1:${srv.address().port}`; s.wake = () => { s.mode = 'awake'; held.splice(0).forEach((f) => f()); return held.length; }; s.close = () => { srv.closeAllConnections(); srv.close(); }; return s;
+}
+for (const asleep of ['loading', 'holding']) test(`the server is asleep (${asleep}): the app opens from the phone, keeps the entries, and sends each once`, async ({ page, playwright, baseURL }) => {
+  test.setTimeout(150_000);
+  const o = await owner(playwright, baseURL); const h = await hotelWith(o, 'monthly', { 'Bath towel': 9 }); const pin = newPin(); await o.make('/api/users', { name: 'Mani', pin }); const s = await host(baseURL);
+  try {
+    await page.goto(s.url); await page.locator('#pin').fill(pin); await page.getByRole('button', { name: 'Log in' }).click(); await expect(page.getByText('Hello, Mani')).toBeVisible();
+    await page.evaluate(async () => { await navigator.serviceWorker.register('/sw.js'); await navigator.serviceWorker.ready; for (let i = 0; i < 50 && !navigator.serviceWorker.controller; i++) await new Promise((x) => setTimeout(x, 100)); }); await page.reload(); await expect(page.getByText('Hello, Mani')).toBeVisible();
+    s.mode = asleep; const t0 = Date.now(); await page.goto(`${s.url}/?x=${asleep}`).catch(() => {}); await page.goto(s.url); await expect(page.getByText('Hello, Mani')).toBeVisible({ timeout: 20000 }); expect(Date.now() - t0).toBeLessThan(20000); await expect(page.getByText('APPLICATION LOADING')).toHaveCount(0);
+    for (const [kind, n] of [['in', '12'], ['out', '5']]) { await page.goto(`${s.url}/#/${kind}/${h._id}`); await page.locator('.qrow input').first().fill(n); await page.locator('#save').click(); await expect(page.locator('.done')).toContainText('Saved on this phone', { timeout: 20000 }); }
+    expect(await o.read(`/api/entries?hotel=${h._id}`)).toHaveLength(0); s.wake(); if (asleep === 'loading') await page.reload();
+    const read = async () => (await o.read(`/api/entries?hotel=${h._id}`)).map((e) => `${e.kind} ${e.pieces}`).sort(); await expect.poll(read, { timeout: 45000 }).toEqual(['in 12', 'out 5']); await expect(page.locator('#sync')).toBeHidden(); await page.goto(`${s.url}/#/`); await page.reload(); await expect(page.locator('#mine .o')).toHaveCount(2); expect(await read()).toEqual(['in 12', 'out 5']);
+  } finally { await page.close(); s.close(); }
 });

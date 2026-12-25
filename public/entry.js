@@ -1,5 +1,5 @@
 // Inward and outward: the only screens labour uses. Works without internet: entries wait on the phone and go by themselves.
-import { $, $$, view, esc, num, api, post, patch, act, click, store, newId, today, addDays, day, time, toast, seg, bindSeg, sheet, field, input, pill, empty, rupees, head } from './lib.js';
+import { $, $$, view, esc, num, api, post, patch, act, click, store, newId, today, addDays, day, time, late, toast, seg, bindSeg, sheet, field, input, pill, empty, rupees, head } from './lib.js';
 import { TA } from './tamil.js';
 export const state = { user: null, shop: {}, boot: null, lang: store.get('wc-lang', 'en') };
 export const isOwner = () => state.user?.role === 'owner';
@@ -8,7 +8,16 @@ document.documentElement.lang = state.lang;
 export const t = (s, v = {}) => { let x = state.lang === 'ta' && !isOwner() ? TA[s] || s : s; for (const [k, y] of Object.entries(v)) x = x.replace(`{${k}}`, y); return x; };
 export const itemName = (i) => (state.lang === 'ta' && !isOwner() && i.nameTa ? i.nameTa : i.name);
 const lineName = (l) => { const i = state.boot?.items.find((x) => x._id === l.item); return esc(i ? itemName(i) : l.name); };
-export async function loadBoot() { try { state.boot = await api('/api/boot'); store.set('wc-boot', state.boot); } catch (e) { state.boot = state.boot || store.get('wc-boot', null); if (!state.boot) throw e; } return state.boot; }
+// Hotels, items and the linen count. When the server is slow or asleep, the copy on this phone is used and the new one lands when it comes.
+let asked = 0, seen = 0, slowTill = 0;
+export async function loadBoot() {
+  const n = ++asked; const kept = state.boot || store.get('wc-boot', null);
+  const fresh = api('/api/boot', { stay: true, wait: 90000 }).then((b) => { slowTill = 0; if (n > seen && state.user) { seen = n; state.boot = b; store.set('wc-boot', b); } return b; });
+  if (!kept) { await fresh; return state.boot; }
+  fresh.catch(() => {}); try { if (await Promise.race([fresh, late(Date.now() < slowTill ? 0 : 4000)]) === 'late' && !slowTill) slowTill = Date.now() + 60000; } catch (e) { if (!e.offline) throw e; }
+  state.boot = state.boot || kept; return state.boot;
+}
+export const beSlow = () => { slowTill = Date.now() + 60000; };
 
 // ---------- entries waiting on this phone ----------
 export const queue = () => store.get('wc-queue', []); const setQueue = (q) => { const ok = store.set('wc-queue', q); showSync(); return ok; };
@@ -16,7 +25,7 @@ export function showSync() { const q = queue(); const bar = $('#sync'); bar.clas
 let syncing = false;
 export async function syncQueue(loud) {
   if (syncing || !state.user || !queue().length) return; syncing = true; let sent = 0;
-  try { for (const x of queue()) { if (x.by !== state.user.id || (x.error && !loud)) continue; try { await post('/api/entries', x.body); setQueue(queue().filter((y) => y.body.clientId !== x.body.clientId)); sent += 1; } catch (e) { if (e.offline || !state.user) { if (loud) toast(e.message, true); break; } setQueue(queue().map((y) => (y.body.clientId === x.body.clientId ? { ...y, error: e.message } : y))); } } } finally { syncing = false; }
+  try { for (const x of queue()) { if (x.by !== state.user.id || (x.error && !loud)) continue; try { await post('/api/entries', x.body, { wait: 90000 }); setQueue(queue().filter((y) => y.body.clientId !== x.body.clientId)); sent += 1; } catch (e) { if (e.offline || !state.user) { if (loud) toast(e.message, true); break; } setQueue(queue().map((y) => (y.body.clientId === x.body.clientId ? { ...y, error: e.message } : y))); } } } finally { syncing = false; }
   if (sent) { toast(sent === 1 ? 'Entry sent' : `${sent} entries sent`); await loadBoot().catch(() => {}); if (!/^#\/(in|out)/.test(location.hash)) state.reload(); }
 }
 
@@ -29,7 +38,7 @@ export async function labourHome() {
 export async function mine() { view.innerHTML = `${head(t('My entries'), t('Last 7 days'))}<div id="mine"></div>`; await myList(); }
 export const entryRow = (e) => ({ a: `<span class="kind ${e.kind}">${e.kind === 'in' ? t('Inward') : e.kind === 'out' ? t('Outward') : 'Correction'}</span> ${esc(e.hotelName)}`, b: `<b class="no">${amountOf(e)}</b>`, c: `${e.no} · ${day(e.date)}${isOwner() && e.by?.name ? ` · ${esc(e.by.name)}` : ''}`, d: e.void?.at ? t('Cancelled') : e.ask?.at ? `<span class="tag warn">${t('Asked the owner')}</span>` : '' });
 export const amountOf = (e) => [e.pieces || !e.kilos ? `${num(e.pieces)} ${t('pc')}` : '', e.kilos ? `${num(e.kilos)} ${t('kg')}` : ''].filter(Boolean).join(' + ');
-async function myList() { const list = await api('/api/entries'); const el = $('#mine'); if (el) el.innerHTML = list.length ? `<div class="list">${list.map((e) => { const c = entryRow(e); return `<a class="o ${e.void?.at ? 'void' : ''}" href="#/entry/${e._id}"><div class="l1"><b>${c.a}</b><span>${c.b}</span></div><div class="l2"><span>${c.c}</span><span>${c.d}</span></div></a>`; }).join('')}</div>` : empty(t('Nothing entered in the last 7 days')); }
+async function myList() { const el0 = $('#mine'); el0.innerHTML = `<p class="empty">${t('Loading…')}</p>`; let list; try { list = await api('/api/entries'); } catch (e) { if (!e.offline) throw e; if (el0.isConnected) el0.innerHTML = empty(t('Your list appears when the server answers. You can enter pickups and deliveries now.')); return; } const el = $('#mine'); if (el) el.innerHTML = list.length ? `<div class="list">${list.map((e) => { const c = entryRow(e); return `<a class="o ${e.void?.at ? 'void' : ''}" href="#/entry/${e._id}"><div class="l1"><b>${c.a}</b><span>${c.b}</span></div><div class="l2"><span>${c.c}</span><span>${c.d}</span></div></a>`; }).join('')}</div>` : empty(t('Nothing entered in the last 7 days')); }
 
 // ---------- a new entry ----------
 const withUs = (hotel, item) => state.boot.linen.find((l) => l.hotel === hotel && l.item === item)?.qty || 0;
@@ -52,8 +61,11 @@ export async function entryForm(kind, hotelId) {
   const pad = signature($('#sig'), $('#sigx')); $('details').addEventListener('toggle', () => pad.size());
   $('#save').onclick = () => act(async function save() {
     const f = (n) => $(`[name=${n}]`).value.trim(); sign = pad.data(); store.set('wc-vehicle', f('vehicle')); const body = { kind, hotel: h._id, date, clientId, lines: [...got].map(([item, qty]) => ({ item, qty, damaged: bad.get(item) || undefined })), person: f('person'), vehicle: f('vehicle'), note: f('note'), sign: sign || undefined, noCharge: $('#nc')?.checked || undefined, force: force || undefined };
-    try { const e = await post('/api/entries', body); await loadBoot().catch(() => {}); await saved(e, kind); } catch (e) {
-      if (e.offline) { if (!setQueue([...queue(), { body, hotelName: h.name, by: state.user.id, at: Date.now() }])) throw new Error('This phone is out of space. Keep a note and enter it when the internet is back.'); b.linen = adjust(b.linen, h._id, body); store.set('wc-boot', b); view.innerHTML = `<section class="card done"><span class="tick wait"></span><h1>${t('Saved on this phone')}</h1><p>${esc(h.name)} · ${$('#tot').textContent}</p><p class="muted">${t('It will be sent by itself when the internet is back.')}</p><a class="btn primary block" href="#/">${t('Done')}</a></section>`; return; }
+    const sb = $('#save'); sb.textContent = t('Saving…'); sb.disabled = true;
+    // Entries already waiting go first, so a delivery never overtakes the pickup it belongs to.
+    try { if (queue().some((x) => !x.error && x.by === state.user.id)) throw Object.assign(new Error('waiting'), { offline: true }); const e = await post('/api/entries', body, { wait: 12000 }); await loadBoot().catch(() => {}); await saved(e, kind); } catch (e) {
+      sb.textContent = t('Save'); sb.disabled = false;
+      if (e.offline) { if (!setQueue([...queue(), { body, hotelName: h.name, by: state.user.id, at: Date.now() }])) throw new Error('This phone is out of space. Keep a note and enter it when the internet is back.'); b.linen = adjust(b.linen, h._id, body); store.set('wc-boot', b); setTimeout(() => syncQueue(), 4000); view.innerHTML = `<section class="card done"><span class="tick wait"></span><h1>${t('Saved on this phone')}</h1><p>${esc(h.name)} · ${$('#tot').textContent}</p><p class="muted">${t('It will be sent by itself when the internet is back.')}</p><a class="btn primary block" href="#/">${t('Done')}</a></section>`; return; }
       if (e.short && own) { if (confirm(`${e.message}\n\nSave anyway? The linen count will go below zero until it is corrected.`)) { force = true; return save(); } return; } throw e;
     }
   });

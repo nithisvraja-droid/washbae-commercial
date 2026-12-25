@@ -1,19 +1,24 @@
 // Makes the app installable and lets entries be made when the internet drops.
-// Network first: staff always get the newest version when online; the stored copy is used only offline.
+// Network first: staff always get the newest version. The stored copy is used offline, and when the server is asleep and
+// has not answered in 3 seconds. The host's own "loading" page is never stored or shown in place of the app.
 // Live data (API, bill pages, tags) is never stored here; entries made offline wait inside the app.
-const CACHE = 'washbae-commercial-v2';
+const CACHE = 'washbae-commercial-v3';
 const SHELL = ['/', '/fonts.css', '/icon-192.png', '/icon-512.png', '/manifest.webmanifest'];
+
+const ours = (r) => r.ok && !r.redirected && r.headers.get('x-app') === 'washbae-commercial';
+let slowTill = 0;
 
 // Store the page and the exact versions of the scripts, styles and fonts it uses.
 async function precache() {
   const c = await caches.open(CACHE);
-  await c.addAll(SHELL);
-  const html = await (await fetch('/', { cache: 'no-store' })).text();
+  const first = await fetch('/', { cache: 'no-store' }); if (!ours(first)) throw new Error('not our page');
+  const add = (l) => c.addAll(l.map((u) => new Request(u, { cache: 'reload' }))); await add(SHELL);
+  const html = await first.text();
   const assets = [...html.matchAll(/(?:src|href)="(\/[^"#]+)"/g)].map((m) => m[1]).filter((u) => /\.(js|css)(\?|$)/.test(u));
-  await c.addAll([...assets, '/lib.js', '/tamil.js', '/entry.js', '/owner.js', '/money.js', '/admin.js']);
+  await add([...assets, '/lib.js', '/tamil.js', '/entry.js', '/owner.js', '/money.js', '/admin.js']);
   const css = await (await fetch('/fonts.css')).text();
   const fonts = [...css.matchAll(/url\(["']?(\/[^"')]+\.woff2)/g)].map((m) => m[1]).filter((u) => /inter-latin-|inter-latin-ext|noto-sans-tamil/.test(u));
-  await c.addAll([...new Set(fonts)]).catch(() => {});
+  await add([...new Set(fonts)]).catch(() => {});
 }
 self.addEventListener('install', (e) => {
   e.waitUntil(precache().catch(() => {}));
@@ -26,12 +31,14 @@ self.addEventListener('activate', (e) => {
 self.addEventListener('fetch', (e) => {
   const u = new URL(e.request.url);
   if (e.request.method !== 'GET' || u.origin !== location.origin || /^\/(api|b|c)\/|^\/app\.apk$/.test(u.pathname)) return;
-  e.respondWith(
-    fetch(e.request)
-      .then((r) => {
-        if (r.ok && !r.redirected) { const copy = r.clone(); caches.open(CACHE).then((c) => c.put(e.request, copy)); }
-        return r;
-      })
-      .catch(() => caches.match(e.request).then((m) => m || (e.request.mode === 'navigate' ? caches.match('/') : Response.error())))
-  );
+  const nav = e.request.mode === 'navigate';
+  const net = fetch(e.request).then((r) => { if (ours(r)) { slowTill = 0; const copy = r.clone(); return caches.open(CACHE).then((c) => c.put(e.request, copy)).then(() => r, () => r); } return r; });
+  e.waitUntil(net.catch(() => {}));
+  e.respondWith((async () => {
+    const c = await caches.open(CACHE); const kept = (await c.match(e.request)) || (nav && u.pathname === '/' ? await c.match('/') : undefined);
+    if (!kept) return net.catch(() => (nav ? c.match('/').then((m) => m || Response.error()) : Response.error()));
+    const wait = new Promise((ok) => { setTimeout(() => ok(null), Date.now() < slowTill ? 0 : 3000); });
+    const r = await Promise.race([net.catch(() => null), wait]); if (r && (ours(r) || (r.status < 500 && !nav && r.status !== 200))) return r;
+    slowTill = Date.now() + 60000; return kept;
+  })());
 });

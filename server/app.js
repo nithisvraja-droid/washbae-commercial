@@ -40,6 +40,7 @@ app.use(compression()); app.use(express.json({ limit: '150kb' })); app.use(cooki
 app.use((req, res, next) => {
   res.set({
     'Content-Security-Policy': "default-src 'self'; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; script-src 'self'; font-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'",
+    'X-App': 'washbae-commercial', // lets the phone tell our reply from the host's "loading" page
     'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'same-origin', 'Permissions-Policy': 'camera=(), microphone=(), geolocation=(), payment=()', ...(PROD ? { 'Strict-Transport-Security': 'max-age=31536000; includeSubDomains' } : {}),
   });
   if (req.path.startsWith('/api/')) res.set('Cache-Control', 'no-store');
@@ -367,7 +368,7 @@ app.get('/api/dashboard', owner, wrap(async (req, res) => {
     collectedToday: sum(paid.filter((p) => p.date === on), 'amountPaise'), cashToday: sum(paid.filter((p) => p.date === on && p.mode === 'cash'), 'amountPaise'), collectedMonth: sum(paid, 'amountPaise'), expensesMonth: sum(exp, 'totalPaise'), billedMonth: sum(bills.filter((b) => b.date >= monthStart(m)), 'totalPaise'), unbilled: sum(todo, 'taxablePaise'), due: sum(acc, 'duePaise'), late: sum(acc, 'latePaise'),
     cashBills: todo.filter((g) => g.type === 'daily'), monthBills: todo.filter((g) => g.type === 'monthly' && (g.period < m || on === monthEnd(m))), missingRates: [...new Set(todo.flatMap((g) => g.missing.map((x) => `${g.name}: ${x}`)))], asks, unsent: bills.filter((b) => !b.sentAt && b.balancePaise > 0).map((b) => ({ _id: b._id, no: b.no, name: b.name, totalPaise: b.totalPaise })).slice(-20), lateBills: bills.filter((b) => b.late > 0).sort((a, b) => b.late - a.late).slice(0, 8),
     fixed: (s.fixed || []).filter((x) => dayNo >= (x.dueDay || 1) && !exp.some((e) => e.category === x.category)).map((x) => ({ ...x, label: C.categoryName(x.category) })), lowStock: mats.filter((x) => x.active && x.lowAt > 0 && x.left <= x.lowAt).map((x) => ({ name: x.name, left: x.left, unit: x.unit })),
-    backup: s.lastBackupAt || null, outside: s.keptOutsideAt || null, copy: (await B.copies())[0]?.at || null, setup: { gstin: Boolean(s.gstin), address: Boolean(s.address), hotels: hotels.length, labour: await User.countDocuments({ role: 'labour', active: true }) }, notSeen: hotels.filter((h) => !seen.has(String(h._id))).length, prevMonth: prev,
+    backup: s.lastBackupAt || null, outside: s.keptOutsideAt || null, copy: (await B.copies())[0]?.at || null, setup: { gstin: Boolean(s.gstin), address: Boolean(s.address), hotels: hotels.length, labour: await User.countDocuments({ role: 'labour', active: true }), started: Boolean(await Entry.exists({})) }, notSeen: hotels.filter((h) => !seen.has(String(h._id))).length, prevMonth: prev,
     days: Array.from({ length: 14 }, (_, i) => { const d = addDays(start, i); const l = last.filter((e) => e.date === d); return { date: d, in: pcs(l.filter((e) => e.kind === 'in')), out: pcs(l.filter((e) => e.kind === 'out')) }; }), recent: last.slice(0, 8).map((e) => entryView(req, e)),
   });
 }));

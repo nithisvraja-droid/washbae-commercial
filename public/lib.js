@@ -27,15 +27,20 @@ export const wide = () => window.innerWidth >= 1100;
 let seq = 0; export const newPage = () => { seq += 1; };
 const never = () => new Promise(() => {});
 export const on401 = { fn() {} };
-export async function api(path, { method = 'GET', body } = {}) {
-  const at = seq; const left = () => method === 'GET' && at !== seq; let res;
-  try { res = await fetch(path, { method, credentials: 'same-origin', headers: body ? { 'Content-Type': 'application/json' } : {}, body: body ? JSON.stringify(body) : undefined }); } catch { if (left()) return never(); throw Object.assign(new Error('No internet connection. Check the mobile data or Wi-Fi.'), { offline: true }); }
-  const data = await res.json().catch(() => ({})); if (left()) return never();
+// A reply that is not JSON is not from this app: the hosting company's "loading" page while the server wakes, or a Wi-Fi login page.
+// It must never count as saved. wait: give up after so many milliseconds, and treat it like no internet. stay: finish even if the page changes.
+export async function api(path, { method = 'GET', body, wait, stay } = {}) {
+  const at = seq; const left = () => method === 'GET' && !stay && at !== seq; const cut = wait ? new AbortController() : null; const clock = cut && setTimeout(() => cut.abort(), wait); try { let res;
+  try { res = await fetch(path, { method, credentials: 'same-origin', headers: body ? { 'Content-Type': 'application/json' } : {}, body: body ? JSON.stringify(body) : undefined, signal: cut?.signal }); } catch { if (left()) return never(); throw Object.assign(new Error('No internet connection. Check the mobile data or Wi-Fi.'), { offline: true }); }
+  const ours = (res.headers.get('content-type') || '').includes('json'); const data = ours ? await res.json().catch(() => null) : null; if (left()) return never();
+  if (!data) throw Object.assign(new Error('The server is waking up. Try again in a minute.'), { status: res.status, offline: true });
   if (res.status === 401 && path !== '/api/login') { on401.fn(); throw new Error('Please log in again'); }
   if (!res.ok) throw Object.assign(new Error(data.error || (res.status >= 502 ? 'The server is waking up. Try again in a minute.' : 'Something went wrong')), { status: res.status, offline: res.status >= 502, short: data.short, changed: data.changed });
   return data;
+  } finally { clearTimeout(clock); }
 }
-export const post = (p, body = {}) => api(p, { method: 'POST', body }); export const patch = (p, body) => api(p, { method: 'PATCH', body }); export const put = (p, body) => api(p, { method: 'PUT', body });
+export const late = (ms) => new Promise((ok) => { setTimeout(() => ok('late'), ms); });
+export const post = (p, body = {}, more) => api(p, { method: 'POST', body, ...more }); export const patch = (p, body) => api(p, { method: 'PATCH', body }); export const put = (p, body) => api(p, { method: 'PUT', body });
 let timer; export function toast(msg, bad = false) { $('.toast')?.remove(); const t = Object.assign(document.createElement('div'), { className: `toast${bad ? ' err' : ''}`, textContent: msg }); t.setAttribute('role', 'status'); document.body.append(t); if (t.showPopover) { t.popover = 'manual'; t.showPopover(); } /* above an open panel, and stays when the panel closes */ clearTimeout(timer); timer = setTimeout(() => t.remove(), bad ? 5000 : 2800); }
 // One action at a time, so a double tap saves once. The lock belongs to the page it was set on: work left behind by
 // moving to another page may never finish, and must not block the buttons there.

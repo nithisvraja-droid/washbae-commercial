@@ -1,6 +1,6 @@
 // Washbae Commercial: shell, login and page switching. No build step.
-import { $, view, esc, api, post, act, store, ICON, today, toast, on401, newPage } from './lib.js';
-import { state, isOwner, t, loadBoot, queue, syncQueue, showSync, labourHome, entryForm, mine, entryPage, setLang } from './entry.js';
+import { $, view, esc, api, post, act, store, ICON, today, toast, late, on401, newPage } from './lib.js';
+import { state, isOwner, t, loadBoot, beSlow, queue, syncQueue, showSync, labourHome, entryForm, mine, entryPage, setLang } from './entry.js';
 import * as O from './owner.js';
 import * as M from './money.js';
 import * as A from './admin.js';
@@ -35,7 +35,14 @@ function login() {
   $('#pin').focus(); $('#f').onsubmit = (e) => { e.preventDefault(); act(async () => { $('#err').textContent = ''; try { await post('/api/login', { pin: $('#pin').value }); } catch (x) { $('#err').textContent = x.message; $('#pin').select(); return; } await session(); if (location.hash.length > 2 && isOwner()) await route(); else if (location.hash === '#/' || !location.hash) await route(); else location.hash = '#/'; syncQueue(); }); };
 }
 async function session() {
-  try { const s = await api('/api/session'); state.user = s.user; state.shop = s.shop || {}; if (s.user) store.set('wc-session', { user: s.user, shop: s.shop }); else store.del('wc-session'); } catch (e) { const c = store.get('wc-session', null); if (!e.offline || !c) { if (e.offline) toast(e.message, true); return; } state.user = c.user; state.shop = c.shop || {}; }
+  const kept = store.get('wc-session', null); const take = (s) => { state.user = s.user; state.shop = s.shop || {}; if (s.user) store.set('wc-session', { user: s.user, shop: s.shop }); else store.del('wc-session'); };
+  const ask = api('/api/session', { stay: true, wait: 90000 }); ask.catch(() => {});
+  try {
+    const s = kept ? await Promise.race([ask, late(4000)]) : await ask; if (s !== 'late') take(s); else {
+      // The server is asleep or the signal is weak: open with what this phone knows, and check the login when it answers.
+      take(kept); beSlow(); ask.then((n) => { if (!n.user || n.user.id !== kept.user.id) { take(n); route(); } else syncQueue(); }).catch(() => {});
+    }
+  } catch (e) { if (!e.offline || !kept) { if (e.offline) toast(e.message, true); return; } take(kept); beSlow(); }
   if (state.user) await loadBoot().catch(() => {});
 }
 on401.fn = () => { state.user = null; store.del('wc-session'); if (!$('#pin')) route(); };
