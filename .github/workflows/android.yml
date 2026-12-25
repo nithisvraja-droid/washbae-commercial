@@ -21,7 +21,7 @@ jobs:
         with: { distribution: temurin, java-version: '17' }
       - name: Build the installable app
         working-directory: android
-        run: chmod +x gradlew && ./gradlew --no-daemon assembleDebug && cp app/build/outputs/apk/debug/app-debug.apk ../public/washbae-commercial.apk
+        run: ./gradlew --no-daemon assembleDebug && cp app/build/outputs/apk/debug/app-debug.apk ../public/washbae-commercial.apk
       - name: Build the Play Store file
         if: env.ANDROID_KEY_PASSWORD != ''
         run: |
@@ -34,4 +34,4 @@ jobs:
         run: |
           git config user.name washbae-build && git config user.email actions@users.noreply.github.com
           git add public/washbae-commercial.apk; [ -f android/upload-key.p12 ] && git add android/upload-key.p12
-          git commit -m "Android app, build $VERSION_CODE" && git pull --rebase -X theirs origin main && git push origin HEAD:main
+          git commit -m "Android app, build $VERSION_CODE" && git pull --rebase --autostash -X theirs origin main && git push origin HEAD:main

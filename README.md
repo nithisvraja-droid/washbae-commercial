@@ -5,7 +5,9 @@ Commercial (hotel) laundry software: inward and outward, delivery challans, mont
 Built by Nithis Veerappampalayam Rajkumar.
 
 ## Putting it online (Render)
-Build `npm ci --omit=dev`, start `npm start`, health check `/healthz`. Environment:
+Open https://dashboard.render.com/blueprint/new?repo=https://github.com/nithisvraja-droid/washbae-commercial, allow Render to read this repository, fill in the two private values and press Apply. `render.yaml` holds the rest.
+
+By hand: build `npm ci --omit=dev`, start `npm start`, health check `/healthz`. Environment:
 
 | Name | What it is |
 | --- | --- |

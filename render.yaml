@@ -1,0 +1,22 @@
+# One page to put the app online: Render reads this file, asks for the two private values, and does the rest.
+# https://dashboard.render.com/blueprint/new?repo=https://github.com/nithisvraja-droid/washbae-commercial
+services:
+  - type: web
+    name: washbae-commercial
+    runtime: node
+    region: singapore
+    plan: free
+    branch: main
+    buildCommand: npm ci --omit=dev
+    startCommand: npm start
+    healthCheckPath: /healthz
+    autoDeployTrigger: commit
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: DB_NAME
+        value: washbae_commercial
+      - key: MONGODB_URI
+        sync: false
+      - key: OWNER_PIN
+        sync: false
