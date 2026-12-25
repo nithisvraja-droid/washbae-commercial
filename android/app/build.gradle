@@ -21,11 +21,11 @@ plugins {
 }
 
 def twaManifest = [
-    applicationId: 'com.washbae.app',
-    hostName: 'washbae.onrender.com', // The domain being opened in the TWA.
-    launchUrl: '/app', // The start path for the TWA. Must be relative to the domain.
-    name: 'Washbae', // The application name.
-    launcherName: 'Washbae', // The name shown on the Android Launcher.
+    applicationId: 'com.washbae.commercial',
+    hostName: 'washbae-commercial.onrender.com', // The domain being opened in the TWA.
+    launchUrl: '/', // The start path for the TWA. Must be relative to the domain.
+    name: 'Washbae Commercial', // The application name.
+    launcherName: 'WB Commercial', // The name shown on the Android Launcher.
     themeColor: '#1B1814', // The color used for the status bar.
     themeColorDark: '#16130F', // The color used for the dark status bar.
     navigationColor: '#1B1814', // The color used for the navigation bar.
@@ -39,7 +39,7 @@ def twaManifest = [
     // - short_name: Shorter string used if |name| is too long.
     // - url: Absolute path of the URL to launch the app with (e.g '/create').
     // - icon: Name of the resource in the drawable folder to use as an icon.
-    shortcuts: [[name:'Book a pickup', short_name:'Book pickup', url:'/book', icon:'shortcut_0'],[name:'My orders', short_name:'My orders', url:'/my', icon:'shortcut_1']],
+    shortcuts: [[name:'Inward', short_name:'Inward', url:'/#/in', icon:'shortcut_0'],[name:'Outward', short_name:'Outward', url:'/#/out', icon:'shortcut_1']],
     // The duration of fade out animation in milliseconds to be played when removing splash screen.
     splashScreenFadeOutDuration: 300,
     generatorApp: 'bubblewrap-cli', // Application that generated the Android Project
@@ -52,9 +52,9 @@ def twaManifest = [
 
 android {
     compileSdkVersion 36
-    namespace "com.washbae.app"
+    namespace "com.washbae.commercial"
     defaultConfig {
-        applicationId "com.washbae.app"
+        applicationId "com.washbae.commercial"
         minSdkVersion 24
         targetSdkVersion 36
         // Each cloud build gets a higher number, which Play requires for every upload.
@@ -77,12 +77,12 @@ android {
             // The URL the Web Manifest for the Progressive Web App that the TWA points to. This
             // is used by Chrome OS and Meta Quest to open the Web version of the PWA instead of
             // the TWA, as it will probably give a better user experience for non-mobile devices.
-            resValue "string", "webManifestUrl", 'https://washbae.onrender.com/manifest.webmanifest'
+            resValue "string", "webManifestUrl", 'https://washbae-commercial.onrender.com/manifest.webmanifest'
         
 
         
             // This is used by Meta Quest.
-            resValue "string", "fullScopeUrl", 'https://washbae.onrender.com/'
+            resValue "string", "fullScopeUrl", 'https://washbae-commercial.onrender.com/'
         
 
         
@@ -154,6 +154,15 @@ android {
     // Signed with the upload key in the cloud build (see .github/workflows/android.yml).
     // Google Play re-signs the app with its own key (Play App Signing).
     signingConfigs {
+        // A fixed test key (the usual public Android debug password), so a new version installs over the old one and the
+        // site can recognise the app. The Play Store version is signed with your own key: see README.
+        debug {
+            storeFile file("../test-key.p12")
+            storeType "pkcs12"
+            storePassword "android"
+            keyAlias "androiddebugkey"
+            keyPassword "android"
+        }
         release {
             def ks = System.getenv("ANDROID_KEYSTORE_FILE")
             if (ks) {

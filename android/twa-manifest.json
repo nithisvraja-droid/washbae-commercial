@@ -1,8 +1,8 @@
 {
-  "packageId": "com.washbae.app",
-  "host": "washbae.onrender.com",
-  "name": "Washbae",
-  "launcherName": "Washbae",
+  "packageId": "com.washbae.commercial",
+  "host": "washbae-commercial.onrender.com",
+  "name": "Washbae Commercial",
+  "launcherName": "WB Commercial",
   "display": "standalone",
   "themeColor": "#1B1814",
   "themeColorDark": "#16130F",
@@ -12,9 +12,9 @@
   "navigationDividerColorDark": "#2A2118",
   "backgroundColor": "#12100D",
   "enableNotifications": false,
-  "startUrl": "/app",
-  "iconUrl": "https://washbae.onrender.com/icon-512.png",
-  "maskableIconUrl": "https://washbae.onrender.com/icon-512.png",
+  "startUrl": "/",
+  "iconUrl": "https://washbae-commercial.onrender.com/icon-512.png",
+  "maskableIconUrl": "https://washbae-commercial.onrender.com/brand/icon-maskable-512.png",
   "splashScreenFadeOutDuration": 300,
   "signingKey": {
     "path": "./upload.keystore",
@@ -24,22 +24,20 @@
   "appVersionCode": 1,
   "shortcuts": [
     {
-      "name": "Book a pickup",
-      "shortName": "Book pickup",
-      "url": "/book",
-      "chosenIconUrl": "https://washbae.onrender.com/icon-512.png",
-      "chosenMaskableIconUrl": "https://washbae.onrender.com/icon-512.png"
+      "name": "Inward",
+      "shortName": "Inward",
+      "url": "/#/in",
+      "chosenIconUrl": "https://washbae-commercial.onrender.com/icon-512.png"
     },
     {
-      "name": "My orders",
-      "shortName": "My orders",
-      "url": "/my",
-      "chosenIconUrl": "https://washbae.onrender.com/icon-512.png",
-      "chosenMaskableIconUrl": "https://washbae.onrender.com/icon-512.png"
+      "name": "Outward",
+      "shortName": "Outward",
+      "url": "/#/out",
+      "chosenIconUrl": "https://washbae-commercial.onrender.com/icon-512.png"
     }
   ],
   "generatorApp": "bubblewrap-cli",
-  "webManifestUrl": "https://washbae.onrender.com/manifest.webmanifest",
+  "webManifestUrl": "https://washbae-commercial.onrender.com/manifest.webmanifest",
   "fallbackType": "customtabs",
   "features": {},
   "alphaDependencies": {
@@ -48,10 +46,9 @@
   "enableSiteSettingsShortcut": true,
   "isChromeOSOnly": false,
   "isMetaQuest": false,
-  "fullScopeUrl": "https://washbae.onrender.com/",
+  "fullScopeUrl": "https://washbae-commercial.onrender.com/",
   "minSdkVersion": 24,
   "orientation": "portrait",
-  "fingerprints": [],
   "additionalTrustedOrigins": [],
   "retainedBundles": [],
   "displayOverride": [],
