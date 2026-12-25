@@ -9,6 +9,7 @@ const data = EJSON.parse(readFileSync(file, 'utf8')); if (data.app !== 'washbae-
 for (const k of Object.keys(ALL)) console.log(`${k}: ${data[k].length}`);
 if (!flags.includes('--check')) {
   await mongoose.connect(process.env.MONGODB_URI, { dbName: process.env.DB_NAME || 'washbae_commercial' });
+  await Promise.all([...Object.values(ALL), Settings].map((M) => M.init())); // indexes first: closing while they build would fail
   if (!flags.includes('--replace') && await ALL.entries.countDocuments()) throw new Error('This database already has entries. Use an empty one, or add --replace.');
   for (const [k, M] of Object.entries(ALL)) { await M.collection.deleteMany({}); const rows = k === 'users' ? data[k].map((u) => ({ ...u, active: u.builtIn ? u.active : false, pinKey: `reset-${u._id}` })) : data[k]; if (rows.length) await M.collection.insertMany(rows); }
   await Settings.collection.replaceOne({ _id: 'shop' }, { ...data.settings, _id: 'shop', secret: randomBytes(32).toString('hex') }, { upsert: true });
