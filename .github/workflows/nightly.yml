@@ -9,7 +9,7 @@ permissions: { contents: read, actions: write }
 jobs:
   backup:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 75
     env:
       BACKUP_KEY: ${{ secrets.BACKUP_KEY }}
       APP_URL: ${{ vars.APP_URL || 'https://washbae-commercial.onrender.com' }}
@@ -17,12 +17,14 @@ jobs:
       - name: Wake the server and wait for tonight's copy
         run: |
           DAY=$(TZ=Asia/Kolkata date -d '2 hours ago' +%F)
-          for i in $(seq 1 40); do
-            BODY=$(curl -sS --max-time 60 -H 'Accept: application/json' "$APP_URL/healthz" | head -c 300 | tr -d '\0' || true)
-            if echo "$BODY" | grep -q "\"copied\":\"$DAY\""; then echo "Copy for $DAY is made"; exit 0; fi
-            sleep 15
+          # The free plan sometimes refuses to wake a sleeping site, and answers 429 if asked too often. So: ask patiently, for up to 45 minutes.
+          for i in $(seq 1 24); do
+            CODE=$(curl -sS --max-time 100 -D head.txt -o body.txt -w '%{http_code}' -H 'Accept: text/html,application/json' "$APP_URL/healthz" || true)
+            if grep -q "\"copied\":\"$DAY\"" body.txt 2>/dev/null; then echo "Copy for $DAY is made"; exit 0; fi
+            WHY="$CODE $(grep -i '^x-render-routing' head.txt 2>/dev/null | tr -d '\r' || true)"; echo "Try $i: $WHY"
+            if [ "$CODE" = 200 ]; then sleep 20; else sleep 100; fi
           done
-          echo "::error::The server did not make a copy for $DAY."; exit 1
+          echo "::error::The server did not make a copy for $DAY. Last answer: $WHY"; exit 1
       - name: Fetch and lock a copy
         if: env.BACKUP_KEY != ''
         run: |

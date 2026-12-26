@@ -1,6 +1,6 @@
 import mongoose from 'mongoose';
 import { randomBytes } from 'node:crypto';
-import { finYear } from './core.js';
+import { finYear, text, gstin } from './core.js';
 const { Schema, model } = mongoose;
 const Id = Schema.Types.ObjectId;
 const who = { _id: false, id: Id, name: String };
@@ -108,6 +108,9 @@ export const STARTING_ITEMS = [['Bed sheet, single', 'பெட்ஷீட் (
 export const STARTING_MATERIALS = [['Detergent', 'kg'], ['Bleach', 'litre'], ['Softener', 'litre'], ['Starch', 'kg'], ['Packing cover', 'pc']];
 export async function seed() {
   if (!(await Settings.findById('shop'))) await Settings.create({ _id: 'shop', secret: randomBytes(32).toString('hex') });
+  // Business details given on Render (SHOP_ADDRESS, SHOP_PHONE, SHOP_GSTIN) fill the fields that are still empty. What the owner typed is never touched.
+  const shop = await Settings.findById('shop').lean(); const given = { address: text(process.env.SHOP_ADDRESS || '', 250, 'address'), phone: String(process.env.SHOP_PHONE || '').replace(/[^\d+ ]/g, ''), gstin: process.env.SHOP_GSTIN ? gstin(process.env.SHOP_GSTIN) : '' };
+  const fill = Object.fromEntries(Object.entries(given).filter(([k, v]) => v && !shop[k])); if (Object.keys(fill).length) await Settings.updateOne({ _id: 'shop' }, { $set: fill });
   if (!(await Item.countDocuments())) for (const [i, [name, nameTa, unit = 'pc']] of STARTING_ITEMS.entries()) await Item.create({ name, nameTa, unit, sort: i + 1 });
   if (!(await Material.countDocuments())) for (const [name, unit] of STARTING_MATERIALS) await Material.create({ name, unit });
 }

@@ -14,6 +14,7 @@ By hand: build `npm ci --omit=dev`, start `npm start`, health check `/healthz`. 
 | `MONGODB_URI` | MongoDB Atlas link. The same cluster as the retail app is fine |
 | `OWNER_PIN` | The owner's login, 4 to 12 digits |
 | `DB_NAME` | Optional. `washbae_commercial` unless set, so it never mixes with retail records |
+| `SHOP_ADDRESS`, `SHOP_PHONE`, `SHOP_GSTIN` | Optional. Fill the business details in Settings if they are empty |
 | `ANDROID_SHA256` | Optional. Play Store signing fingerprint |
 
 Until the first two are set the site shows what is missing.
