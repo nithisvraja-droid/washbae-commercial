@@ -7,7 +7,7 @@ const PORT = 4311, URL_ = `http://127.0.0.1:${PORT}`; const real = process.env.T
 const client = () => { let cookie = ''; const call = async (method, path, body) => { const r = await fetch(URL_ + path, { method, headers: { ...(body ? { 'Content-Type': 'application/json' } : {}), cookie }, body: body && JSON.stringify(body), redirect: 'manual' }); const c = r.headers.get('set-cookie'); if (c) cookie = c.split(';')[0]; const type = r.headers.get('content-type') || ''; return { status: r.status, type, data: type.includes('json') ? await r.json() : Buffer.from(await r.arrayBuffer()) }; }; const ok = (m) => async (p, b) => { const r = await call(m, p, b); assert.ok(r.status < 300, `${m} ${p} ${r.status} ${JSON.stringify(r.data).slice(0, 300)}`); return r.data; }; return { call, get: ok('GET'), post: ok('POST'), patch: ok('PATCH'), put: ok('PUT') }; };
 const O = client(), L = client(); const T = today(), PM = addMonths(monthOf(T), -1); let items, grand, inn, labour;
 before(async () => {
-  srv = spawn('node', [...(real ? [] : ['--import', './tests/memdb.mjs']), 'server/index.js'], { env: { ...process.env, PORT, OWNER_PIN: '4321', APP_ENV: 'test', MONGODB_URI: real || 'memory', DB_NAME: `flow_${Date.now()}` }, stdio: ['ignore', 'pipe', 'inherit'] });
+  srv = spawn('node', [...(real ? [] : ['--import', './tests/memdb.mjs']), 'server/index.js'], { env: { ...process.env, PORT, OWNER_PIN: '4321', APP_ENV: 'test', MONGODB_URI: real || 'memory', DB_NAME: `flow_${Date.now()}`}, stdio: ['ignore', 'pipe', 'inherit'] });
   for (let i = 0; i < 100; i++) { try { if ((await (await fetch(`${URL_}/healthz`)).json()).ok) break; } catch { /* starting */ } await new Promise((r) => setTimeout(r, 200)); }
   await O.post('/api/login', { pin: '4321' });
 });

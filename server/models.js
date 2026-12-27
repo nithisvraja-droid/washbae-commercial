@@ -19,12 +19,13 @@ export const Settings = model('Settings', new Schema({
   upiId: { type: String, default: '' }, bank: { type: String, default: '' }, terms: { type: String, default: '' }, creditDays: { type: Number, default: 15 },
   books: { startDate: { type: String, default: '' }, openingCashPaise: { type: Number, default: 0 }, openingBankPaise: { type: Number, default: 0 } },
   fixed: [{ _id: false, category: String, name: String, amountPaise: Number, dueDay: Number }], // rent, EB...: reminded every month
-  wentLiveAt: Date, lastBackupAt: Date, backupKeyHash: String, keptOutsideAt: Date,
+  wentLiveAt: Date, lastBackupAt: Date, backupKeyHash: String, keptOutsideAt: Date, setupsDone: [String],
 }, stamps));
 
 // What is washed. No starting prices: a made-up rate on a real bill is worse than a question.
 export const Item = model('Item', new Schema({
-  name: { type: String, required: true, unique: true }, nameTa: { type: String, default: '' }, unit: { type: String, enum: ['pc', 'kg'], default: 'pc' }, group: String, // the owner's own types: Bedroom, Restaurant...
+  name: { type: String, required: true, unique: true }, nameTa: { type: String, default: '' }, unit: { type: String, enum: ['pc', 'kg'], default: 'pc' }, group: String, varies: { type: Boolean, default: false }, // varies: pieces are counted, the amount is typed on the bill
+  // group: the owner's own types: Bedroom, Restaurant...
   ratePaise: { type: Number, default: null }, sort: { type: Number, default: 0 }, active: { type: Boolean, default: true },
 }, stamps));
 

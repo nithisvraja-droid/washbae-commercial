@@ -18,6 +18,7 @@ if (!missing.length) (async function start(tries = 1) {
     if (process.env.MONGODB_URI !== 'memory') await mongoose.connect(process.env.MONGODB_URI, { dbName: process.env.DB_NAME || 'washbae_commercial', serverSelectionTimeoutMS: 15000, maxPoolSize: 10 });
     const M = await import('./models.js'); await Promise.all(Object.values(M.ALL).map((m) => m.init())); await M.seed();
     const { app, startAuth } = await import('./app.js'); await startAuth(); await (await import('./service.js')).repair();
+    try { const r = await (await import('./setup.js')).setupOnce(process.env.SETUP_ONCE); if (r) { (await import('./service.js')).resetShop(); console.log('Setup list loaded:', JSON.stringify(r)); } } catch (e) { console.error('Setup list not loaded:', e.message); }
     const backup = await import('./backup.js'); backup.startBackups(); copied = backup.lastCopyDay;
     appHandler = app; state = 'ready'; console.log('Ready');
   } catch (e) {

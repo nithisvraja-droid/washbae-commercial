@@ -2,8 +2,7 @@
 import mongoose from 'mongoose';
 import { Settings, Item, Hotel, Entry, Bill, Payment, Credit, entryNo, billNo } from './models.js';
 import {
-  InputError, today, day, addDays, monthOf, monthStart, monthEnd, text, qty, q2, billLines, billTotals, settle, optMoney, daysBetween, lineAmount, showDay,
-} from './core.js';
+  InputError, today, day, addDays, monthOf, monthStart, monthEnd, text, qty, q2, billLines, billTotals, settle, optMoney, daysBetween, lineAmount, showDay, money } from './core.js';
 
 export const oid = (v, what = 'record') => { if (!mongoose.isValidObjectId(v) || String(v).length !== 24) throw new InputError(`This ${what} was not found`); return new mongoose.Types.ObjectId(String(v)); };
 export const live = { 'void.at': { $exists: false } };
@@ -142,20 +141,23 @@ function readExtras(raw) {
   return raw.filter((x) => String(x?.name ?? '').trim() || String(x?.amount ?? '').trim()).map((x) => ({ name: text(x.name, 60, 'what the extra charge is for', true), amountPaise: optMoney(x.amount, 'extra charge') })).filter((x) => x.amountPaise);
 }
 /** The bill as it would be made now. Monthly hotels: every unbilled delivery up to `to`. Daily hotels: those of that day (and any missed before it). */
+const varying = async () => new Set((await Item.find({ varies: true }).select('_id').lean()).map((i) => String(i._id)));
 export async function draft(hotelId, b = {}) {
   const s = await shop(); const h = (await need(Hotel, hotelId, 'hotel')).toObject();
   const kind = h.type === 'monthly' ? 'gst' : 'cash'; const to = b.to ? day(b.to) : today();
   const entries = await Entry.find({ hotel: h._id, kind: 'out', bill: null, date: { $lte: to }, ...live }).select('-sign -edits').sort({ date: 1, no: 1 }).lean();
   const first = entries[0]?.date || to;
   const from = kind === 'gst' && monthStart(monthOf(to)) < first ? monthStart(monthOf(to)) : first;
-  const { lines, missing } = billLines(entries.filter((e) => !e.noCharge)); const extras = readExtras(b.extras);
+  const typed = typeof b.amounts === 'string' ? JSON.parse(b.amounts || '{}') : b.amounts || {}; const amounts = Object.fromEntries(Object.entries(typed).filter(([, v]) => String(v ?? '').trim() !== '').map(([k, v]) => [k, money(v, 'amount')]));
+  const { lines, missing, ask } = billLines(entries.filter((e) => !e.noCharge), await varying(), amounts); const extras = readExtras(b.extras);
   const totals = billTotals({ lines, extras, discountPaise: optMoney(b.discount, 'discount'), kind, gstRate: s.gstRate, interState: interState(s, h) });
   const last = to < today() ? to : today();
-  return { hotel: h, kind, from, to, date: last, dueDate: addDays(last, kind === 'gst' ? h.creditDays ?? s.creditDays : 0), entries, lines, extras, missing, needsGstin: kind === 'gst' && !s.gstin, ...totals };
+  return { hotel: h, kind, from, to, date: last, dueDate: addDays(last, kind === 'gst' ? h.creditDays ?? s.creditDays : 0), entries, lines, extras, missing, ask, needsGstin: kind === 'gst' && !s.gstin, ...totals };
 }
 export async function makeBill(hotelId, b, user) {
   return serial(hotelId, async () => {
     const s = await shop(); const d = await draft(hotelId, b);
+    const blank = d.ask.filter((x) => x.amountPaise == null); if (blank.length) throw new InputError(`Type the amount for: ${blank.map((x) => x.name).join(', ')}`);
     if (!d.lines.length) throw new InputError(d.entries.length && d.missing.length ? `Set the rate for: ${d.missing.join(', ')}` : 'There is nothing to bill');
     if (d.missing.length) throw new InputError(`Set the rate for: ${d.missing.join(', ')}`);
     if (d.needsGstin) throw new InputError('Add your GSTIN in Settings first. A GST bill is not valid without it.');
@@ -194,7 +196,7 @@ export async function repair() {
 }
 /** Everything delivered and not billed yet, grouped the way it will be billed: monthly hotels by month, daily hotels by day. */
 export async function toBill() {
-  const s = await shop(); const hotels = new Map((await Hotel.find().lean()).map((h) => [String(h._id), h])); const groups = new Map();
+  const s = await shop(); const vs = await varying(); const hotels = new Map((await Hotel.find().lean()).map((h) => [String(h._id), h])); const groups = new Map();
   for (const e of await Entry.find({ kind: 'out', bill: null, ...live }).select('hotel date lines noCharge').sort({ date: 1 }).lean()) {
     const h = hotels.get(String(e.hotel)); if (!h) continue;
     const period = h.type === 'monthly' ? monthOf(e.date) : e.date; const k = `${h._id}|${period}`;
@@ -202,8 +204,8 @@ export async function toBill() {
     groups.get(k).entries.push(e);
   }
   return [...groups.values()].map(({ entries, interState: inter, ...g }) => {
-    const { lines, missing } = billLines(entries.filter((e) => !e.noCharge)); const kind = g.type === 'monthly' ? 'gst' : 'cash';
-    return { ...g, kind, deliveries: entries.length, pieces: q2(lines.reduce((n, l) => n + (l.unit === 'pc' ? l.qty : 0), 0)), missing, ...billTotals({ lines, kind, gstRate: s.gstRate, interState: inter }) };
+    const { lines, missing, ask } = billLines(entries.filter((e) => !e.noCharge), vs); const kind = g.type === 'monthly' ? 'gst' : 'cash';
+    return { ...g, kind, deliveries: entries.length, pieces: q2(lines.reduce((n, l) => n + (l.unit === 'pc' ? l.qty : 0), 0)), missing, ask: ask.map((x) => x.name), ...billTotals({ lines, kind, gstRate: s.gstRate, interState: inter }) };
   }).sort((a, b) => a.period.localeCompare(b.period) || a.name.localeCompare(b.name));
 }
 

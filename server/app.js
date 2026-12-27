@@ -127,14 +127,14 @@ app.get('/api/items', owner, wrap(async (req, res) => {
 const rateIn = (v) => (String(v ?? '').trim() === '' ? null : money(v, 'rate'));
 app.post('/api/items', owner, wrap(async (req, res) => {
   const b = req.body || {}; const last = await Item.findOne().sort({ sort: -1 }).lean();
-  const it = await Item.create({ name: text(b.name, 50, 'the item name', true), nameTa: text(b.nameTa, 60, 'Tamil name'), unit: C.UNITS.includes(b.unit) ? b.unit : 'pc', group: text(b.group, 40, 'the type'), ratePaise: rateIn(b.rate), sort: (last?.sort || 0) + 1 });
+  const it = await Item.create({ name: text(b.name, 50, 'the item name', true), nameTa: text(b.nameTa, 60, 'Tamil name'), unit: C.UNITS.includes(b.unit) ? b.unit : 'pc', group: text(b.group, 40, 'the type'), varies: b.varies === true || b.varies === 'on', ratePaise: rateIn(b.rate), sort: (last?.sort || 0) + 1 });
   log(req, 'Item added', 'setup', it.name); res.status(201).json(it);
 }));
 app.patch('/api/items/:id', owner, wrap(async (req, res) => {
   const it = await need(Item, req.params.id, 'item'); const b = req.body || {}; const was = it.toObject();
   if (b.name !== undefined) it.name = text(b.name, 50, 'the item name', true); if (b.nameTa !== undefined) it.nameTa = text(b.nameTa, 60, 'Tamil name'); if (b.group !== undefined) it.group = text(b.group, 40, 'the type');
   if (b.unit !== undefined && b.unit !== it.unit) { if (await Entry.exists({ 'lines.item': it._id })) throw new InputError('This item already has entries, so its unit cannot change. Add a new item instead.'); it.unit = C.UNITS.includes(b.unit) ? b.unit : it.unit; }
-  if (b.rate !== undefined) it.ratePaise = rateIn(b.rate); if (b.active !== undefined) it.active = Boolean(b.active);
+  if (b.rate !== undefined) it.ratePaise = rateIn(b.rate); if (b.active !== undefined) it.active = Boolean(b.active); if (b.varies !== undefined) it.varies = Boolean(b.varies);
   await it.save(); const filled = b.rate !== undefined ? await reRate(await Hotel.find().lean()) : 0;
   log(req, 'Item changed', 'setup', it.name, '', { name: was.name, type: was.group, rate: was.ratePaise, active: was.active }, { name: it.name, type: it.group, rate: it.ratePaise, active: it.active }); res.json({ ...it.toObject(), filled });
 }));
@@ -194,7 +194,7 @@ app.get('/api/hotels/:id/month.xlsx', owner, wrap(async (req, res) => {
 app.get('/api/bills/todo', owner, wrap(async (req, res) => res.json({ list: await toBill(), gstin: Boolean((await shop()).gstin), today: today() })));
 app.post('/api/bills/draft', owner, wrap(async (req, res) => { const d = await draft(req.body?.hotel, req.body); res.json({ ...d, entries: d.entries.map((e) => entryView(req, e)) }); }));
 app.get('/api/bills/draft.pdf', owner, wrap(async (req, res) => {
-  const d = await draft(req.query.hotel, req.query); if (!d.lines.length) throw new InputError(d.missing.length ? `Set the rate for: ${d.missing.join(', ')}` : 'There is nothing to bill');
+  const d = await draft(req.query.hotel, req.query); const blank = d.ask.filter((x) => x.amountPaise == null); if (blank.length) throw new InputError(`Type the amount for: ${blank.map((x) => x.name).join(', ')}`); if (!d.lines.length) throw new InputError(d.missing.length ? `Set the rate for: ${d.missing.join(', ')}` : 'There is nothing to bill');
   file(res, `Draft ${d.hotel.name}.pdf`, 'application/pdf'); await billPdf({ ...d, party: d.hotel, shop: await shop() }, d.entries, null, res, { isDraft: true });
 }));
 const billMsg = (b, link, bal) => `${b.shop.shopName}\n${b.kind === 'gst' ? `Bill ${b.no} for ${showDay(b.from)} to ${showDay(b.to)}` : `Cash bill ${b.no}, ${showDay(b.date)}`}\n${b.party.name}\nAmount: ${rupees(b.totalPaise)}${bal < b.totalPaise ? `\nTo pay: ${rupees(bal)}` : b.kind === 'gst' ? `\nPlease pay by ${showDay(b.dueDate)}` : ''}\n${link}`;
@@ -451,7 +451,7 @@ app.get('/b/:token', pubLimit, wrap(async (req, res) => {
   res.send(page(`${b.no} ${b.shop.shopName}`, `<img class="publogo" src="/brand/washbae-wordmark.png" alt="${e_(b.shop.shopName)}"><section class="card"><p class="muted">${b.kind === 'gst' ? 'Tax invoice' : 'Cash bill'} ${e_(b.no)}</p><h1>${e_(b.party.name)}</h1><p class="pubamt">${rupees(b.totalPaise)}</p><p class="muted">${b.kind === 'gst' ? `${showDay(b.from)} to ${showDay(b.to)}` : showDay(b.date)}</p>
   <p class="pubstate ${dead ? 'warnv' : ''}">${dead ? 'This bill was cancelled. Please do not pay it.' : bal <= 0 ? 'Paid. Thank you.' : `${bal < b.totalPaise ? `${rupees(b.totalPaise - bal)} received. ` : ''}To pay: ${rupees(bal)}${b.kind === 'gst' ? ` by ${showDay(b.dueDate)}` : ''}`}</p>
   <div class="actions"><a class="btn primary block" href="/b/${e_(b.token)}/pdf">Open the bill (PDF)</a>${!dead && bal > 0 && b.shop.upiId ? `<a class="btn block" href="${e_(C.upiLink(b.shop.upiId, b.shop.shopName, bal, b.no))}">Pay ${rupees(bal)} with a UPI app</a>` : ''}</div></section>
-  <section class="card"><table class="lines">${b.lines.map((l) => `<tr><td>${e_(l.name)}<br><small>${l.qty} ${l.unit} × ${rupees(l.ratePaise)}</small></td><td class="r">${rupees(l.amountPaise)}</td></tr>`).join('')}${b.extras.map((x) => `<tr><td>${e_(x.name)}</td><td class="r">${rupees(x.amountPaise)}</td></tr>`).join('')}</table></section><p class="muted pubfoot">${[b.shop.address, b.shop.phone].filter(Boolean).map(e_).join('<br>')}</p>`));
+  <section class="card"><table class="lines">${b.lines.map((l) => `<tr><td>${e_(l.name)}<br><small>${l.qty} ${l.unit}${l.ratePaise == null ? '' : ` × ${rupees(l.ratePaise)}`}</small></td><td class="r">${rupees(l.amountPaise)}</td></tr>`).join('')}${b.extras.map((x) => `<tr><td>${e_(x.name)}</td><td class="r">${rupees(x.amountPaise)}</td></tr>`).join('')}</table></section><p class="muted pubfoot">${[b.shop.address, b.shop.phone].filter(Boolean).map(e_).join('<br>')}</p>`));
 }));
 app.get('/b/:token/pdf', pubLimit, wrap(async (req, res) => sendBill(await byToken(Bill, req.params.token), res)));
 app.get('/c/:token', pubLimit, wrap(async (req, res) => sendChallan(await byToken(Entry, req.params.token), res)));

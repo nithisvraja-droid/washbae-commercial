@@ -89,7 +89,7 @@ export async function billPdf(b, entries, acc, out, { isDraft = false } = {}) {
   let y = head(doc, s, gst ? 'Tax invoice' : 'Cash bill', [['No.', b.no || 'Not issued'], ['Date', showDay(b.date)], ...(gst ? [['Period', `${showDay(b.from).replace(/ \d{4}$/, '')} to ${showDay(b.to)}`], ['Due', showDay(b.dueDate)]] : b.from !== b.to ? [['Deliveries', `${showDay(b.from).replace(/ \d{4}$/, '')} to ${showDay(b.to)}`]] : [])]);
   y = party(doc, 'Bill to', b.party, y) + 16;
   const rows = [...b.lines.map((l) => ({ ...l })), ...b.extras.map((x) => ({ name: x.name, amountPaise: x.amountPaise }))];
-  const cols = [{ t: '#', w: 26, f: (l) => rows.indexOf(l) + 1 }, { t: 'Description', w: gst ? 199 : 249, f: (l) => l.name }, ...(gst ? [{ t: 'SAC', w: 50, f: () => s.sac }] : []), { t: 'Quantity', w: 80, a: 'right', f: (l) => (l.qty ? `${n(l.qty)} ${l.unit}` : '') }, { t: 'Rate', w: 70, a: 'right', f: (l) => (l.qty ? amt(l.ratePaise) : '') }, { t: 'Amount', w: 90, a: 'right', f: (l) => amt(l.amountPaise) }];
+  const cols = [{ t: '#', w: 26, f: (l) => rows.indexOf(l) + 1 }, { t: 'Description', w: gst ? 199 : 249, f: (l) => l.name }, ...(gst ? [{ t: 'SAC', w: 50, f: () => s.sac }] : []), { t: 'Quantity', w: 80, a: 'right', f: (l) => (l.qty ? `${n(l.qty)} ${l.unit}` : '') }, { t: 'Rate', w: 70, a: 'right', f: (l) => (l.qty && l.ratePaise != null ? amt(l.ratePaise) : '') }, { t: 'Amount', w: 90, a: 'right', f: (l) => amt(l.amountPaise) }];
   y = table(doc, cols, rows, y, { bottom: 90 }) + 12;
   if (y > doc.page.height - 300) { doc.addPage(); y = M; }
   const top = y;

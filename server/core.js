@@ -89,18 +89,21 @@ const inCrores = (n) => (n < 1000 ? three(n) : `${n}`);
 // ---------- bills ----------
 export const lineAmount = (n, ratePaise) => Math.round(n * ratePaise);
 /** Adds up many deliveries into bill lines: one line per item and rate, in the order the items are listed. */
-export function billLines(entries) {
-  const map = new Map(); const missing = new Set();
+/** varies: items without a fixed price, such as guest laundry. Their amount is typed on the bill, in amounts; until then they are in ask. */
+export function billLines(entries, varies = new Set(), amounts = {}) {
+  const map = new Map(); const missing = new Set(); const open = new Map();
   for (const e of entries) for (const l of e.lines) {
     if (!(l.qty > 0)) continue;
+    if (l.ratePaise == null && varies.has(String(l.item))) { const x = open.get(String(l.item)) || { item: String(l.item), name: l.name, unit: l.unit, qty: 0, ratePaise: null, sort: l.sort ?? 999 }; x.qty = q2(x.qty + l.qty); open.set(x.item, x); continue; }
     if (l.ratePaise == null) { missing.add(l.name); continue; }
     const k = `${l.item}|${l.ratePaise}`;
     const x = map.get(k) || { item: l.item, name: l.name, unit: l.unit, qty: 0, ratePaise: l.ratePaise, sort: l.sort ?? 999 };
     x.qty = q2(x.qty + l.qty); map.set(k, x);
   }
-  const lines = [...map.values()].sort((a, b) => a.sort - b.sort || a.name.localeCompare(b.name) || a.ratePaise - b.ratePaise)
-    .map(({ sort, ...l }) => ({ ...l, amountPaise: lineAmount(l.qty, l.ratePaise) }));
-  return { lines, missing: [...missing] };
+  const ask = [...open.values()].map((x) => ({ item: x.item, name: x.name, unit: x.unit, qty: x.qty, amountPaise: amounts[x.item] ?? null }));
+  const lines = [...map.values(), ...[...open.values()].filter((x) => amounts[x.item] != null)].sort((a, b) => a.sort - b.sort || a.name.localeCompare(b.name) || a.ratePaise - b.ratePaise)
+    .map(({ sort, ...l }) => ({ ...l, amountPaise: l.ratePaise == null ? amounts[String(l.item)] : lineAmount(l.qty, l.ratePaise) }));
+  return { lines, missing: [...missing], ask };
 }
 /** GST on top of the taxable value; the total is rounded to a rupee as on a printed invoice. kind 'cash' has no GST. */
 export function billTotals({ lines, extras = [], discountPaise = 0, kind, gstRate = 0, interState = false }) {
