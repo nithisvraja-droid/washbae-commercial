@@ -1,5 +1,5 @@
 // Washbae Commercial: shell, login and page switching. No build step.
-import { $, view, esc, api, post, act, store, ICON, today, toast, late, on401, newPage } from './lib.js';
+import { $, $$, view, esc, api, post, act, store, ICON, today, toast, late, on401, newPage } from './lib.js';
 import { state, isOwner, t, loadBoot, beSlow, queue, syncQueue, showSync, labourHome, entryForm, mine, entryPage, setLang } from './entry.js';
 import * as O from './owner.js';
 import * as M from './money.js';
@@ -28,19 +28,24 @@ export { route };
 state.reload = route;
 window.addEventListener('hashchange', route);
 
+// Which of the two phone apps this is: 'staff', 'owner', or '' in a browser. The app opens /?app=..., and the tab remembers it.
+const APP = (() => { try { const q = new URLSearchParams(location.search).get('app'); if (['staff', 'owner'].includes(q)) sessionStorage.setItem('wc-app', q); return sessionStorage.getItem('wc-app') || ''; } catch { return ''; } })();
+const fits = (u) => !u || !APP || (APP === 'owner') === (u.role === 'owner');
+const FACE = { staff: ['Washbae Staff', 'Pickup and delivery', ['Pick the hotel, count the pieces, save', 'Works without internet and sends by itself', 'English or Tamil']], owner: ['Washbae Owner', 'Your business, on your phone', ['Every entry by every person, as it happens', 'GST bills, cash bills, dues and collections', 'Materials, salary, rent, EB and profit']] };
 function login() {
 
-  view.innerHTML = `<div class="loginwrap"><section class="loginbrand"><img src="/brand/washbae-logo-light.png" alt="Washbae" class="lbl"><div><p class="lt">Commercial laundry</p><ul><li>Hotel pickups and deliveries, counted item by item</li><li>Delivery challans that become one GST bill at month end</li><li>Daily cash bills, ledger, dues and collections</li><li>Materials, salary, rent, EB and profit</li></ul></div><small>${esc(state.shop.shopName || 'Washbae Commercial')}</small></section>
-    <div class="login"><img class="loginlogo" src="/brand/washbae-logo.png" alt="Washbae"><h1>Sign in</h1><p class="kicker">Commercial laundry. Enter your PIN <span lang="ta">(உங்கள் PIN)</span></p><form class="card" id="f"><div class="field"><label for="pin">PIN</label><input id="pin" class="pin" type="password" inputmode="numeric" autocomplete="current-password" maxlength="12" required></div><p id="err" class="serr" role="alert"></p><button class="btn primary block">Log in</button></form></div></div>`;
-  $('#pin').focus(); $('#f').onsubmit = (e) => { e.preventDefault(); act(async () => { $('#err').textContent = ''; try { await post('/api/login', { pin: $('#pin').value }); } catch (x) { $('#err').textContent = x.message; $('#pin').select(); return; } await session(); if (location.hash.length > 2 && isOwner()) await route(); else if (location.hash === '#/' || !location.hash) await route(); else location.hash = '#/'; syncQueue(); }); };
+  view.innerHTML = `<div class="loginwrap"><section class="loginbrand"><img src="/brand/washbae-logo-light.png" alt="Washbae" class="lbl"><div><p class="lt">${APP ? FACE[APP][1] : 'Commercial laundry'}</p><ul>${(APP ? FACE[APP][2] : ['Hotel pickups and deliveries, counted item by item', 'Delivery challans that become one GST bill at month end', 'Daily cash bills, ledger, dues and collections', 'Materials, salary, rent, EB and profit']).map((x) => `<li>${x}</li>`).join('')}</ul></div><small>${esc(state.shop.shopName || 'Washbae Commercial')}</small></section>
+    <div class="login"><img class="loginlogo" src="/brand/washbae-logo.png" alt="Washbae"><h1>${APP ? FACE[APP][0] : 'Sign in'}</h1><p class="kicker">${APP ? 'Enter your PIN' : 'Commercial laundry. Enter your PIN'} <span lang="ta">(உங்கள் PIN)</span></p><form class="card" id="f"><div class="field"><label for="pin">PIN</label><input id="pin" class="pin" type="password" inputmode="numeric" autocomplete="current-password" maxlength="12" required></div><p id="err" class="serr" role="alert"></p><button class="btn primary block">Log in</button></form>${APP === 'staff' ? `<div class="seg langseg"><button type="button" data-l="en" class="${state.lang === 'ta' ? '' : 'on'}">English</button><button type="button" data-l="ta" lang="ta" class="${state.lang === 'ta' ? 'on' : ''}">தமிழ்</button></div>` : ''}</div></div>`;
+  $$('[data-l]').forEach((b) => (b.onclick = () => { setLang(b.dataset.l); $$('[data-l]').forEach((x) => x.classList.toggle('on', x === b)); }));
+  $('#pin').focus(); $('#f').onsubmit = (e) => { e.preventDefault(); act(async () => { $('#err').textContent = ''; try { await post('/api/login', { pin: $('#pin').value, app: APP || undefined }); } catch (x) { $('#err').textContent = x.message; $('#pin').select(); return; } await session(); if (location.hash.length > 2 && isOwner()) await route(); else if (location.hash === '#/' || !location.hash) await route(); else location.hash = '#/'; syncQueue(); }); };
 }
 async function session() {
-  const kept = store.get('wc-session', null); const take = (s) => { state.user = s.user; state.shop = s.shop || {}; if (s.user) store.set('wc-session', { user: s.user, shop: s.shop }); else store.del('wc-session'); };
+  const kept = store.get('wc-session', null); const take = (s) => { state.user = fits(s.user) ? s.user : null; state.shop = s.shop || {}; if (s.user) store.set('wc-session', { user: s.user, shop: s.shop }); else store.del('wc-session'); };
   const ask = api('/api/session', { stay: true, wait: 90000 }); ask.catch(() => {});
   try {
     const s = kept ? await Promise.race([ask, late(4000)]) : await ask; if (s !== 'late') take(s); else {
       // The server is asleep or the signal is weak: open with what this phone knows, and check the login when it answers.
-      take(kept); beSlow(); ask.then((n) => { if (!n.user || n.user.id !== kept.user.id) { take(n); route(); } else syncQueue(); }).catch(() => {});
+      take(kept); beSlow(); ask.then((n) => { if (!n.user || n.user.id !== kept.user.id || !fits(n.user)) { take(n); route(); } else syncQueue(); }).catch(() => {});
     }
   } catch (e) { if (!e.offline || !kept) { if (e.offline) toast(e.message, true); return; } take(kept); beSlow(); }
   if (state.user) await loadBoot().catch(() => {});

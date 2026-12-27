@@ -90,3 +90,9 @@ test('the owner adds an item with a new type, renames the type, moves it and del
   await page.getByRole('button', { name: 'Change order' }).click(); await card.getByRole('button', { name: 'Move this type up' }).click(); await page.getByRole('button', { name: 'Save this order' }).click(); await expect(page.locator('.toast')).toContainText('Order saved'); expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
   await card.getByText(nm).click(); await page.locator('#del').click(); await d.getByRole('button', { name: 'Delete' }).click(); await expect(page.getByText(nm)).toHaveCount(0);
 });
+
+test('the staff app and the owner app each open only for their own people', async ({ page, playwright, baseURL }) => {
+  const o = await owner(playwright, baseURL); const pin = newPin(); await o.make('/api/users', { name: 'Selvi', pin }); const enter = async (p) => { await page.locator('#pin').fill(p); await page.getByRole('button', { name: 'Log in' }).click(); };
+  await page.goto('/?app=staff'); await expect(page.getByRole('heading', { name: 'Washbae Staff' })).toBeVisible(); await enter('4321'); await expect(page.locator('#err')).toContainText('staff app'); await page.locator('[data-l=ta]').click(); await enter(pin); await expect(page.locator('.big').first()).toContainText('பிக்கப்');
+  await page.goto('/?app=owner'); await expect(page.getByRole('heading', { name: 'Washbae Owner' })).toBeVisible(); await enter(pin); await expect(page.locator('#err')).toContainText('owner app'); await enter('4321'); await expect(page.getByRole('heading', { name: 'Today' })).toBeVisible(); await page.goto('/?app=owner#/dues'); await expect(page.getByRole('heading', { name: 'Dues' })).toBeVisible();
+});

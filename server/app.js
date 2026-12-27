@@ -67,6 +67,8 @@ const XLSX = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
 app.post('/api/login', rateLimit({ windowMs: 15 * 60000, max: lim(10), standardHeaders: true, legacyHeaders: false, skipSuccessfulRequests: true, message: { error: 'Too many wrong tries. Wait 15 minutes.' } }), wrap(async (req, res) => {
   const pin = String(req.body?.pin || '').trim(); const u = /^\d{4,12}$/.test(pin) ? await User.findOne({ pinKey: pinKey(pin), active: true }).lean() : null;
   if (!u) { audit({ action: 'Wrong PIN', kind: 'login', ip: req.ip, ok: false }); return res.status(401).json({ error: 'Wrong PIN' }); }
+  // Each app takes its own people only: an owner PIN typed on a labour phone opens nothing.
+  const forApp = req.body?.app; if ((forApp === 'staff' && u.role === 'owner') || (forApp === 'owner' && u.role !== 'owner')) { audit({ action: 'Wrong app', kind: 'login', by: { id: u._id, name: u.name, role: u.role }, ip: req.ip, ok: false }); return res.status(403).json({ error: forApp === 'staff' ? 'This is the staff app. The owner uses the Washbae Owner app.' : 'This is the owner app. Please use the Washbae Staff app.' }); }
   await User.updateOne({ _id: u._id }, { $set: { seenAt: new Date() } });
   res.cookie('wcm', sign(u), COOKIE); audit({ action: 'Logged in', kind: 'login', by: { id: u._id, name: u.name, role: u.role }, ip: req.ip }); res.json({ ok: true, role: u.role });
 }));
@@ -443,7 +445,7 @@ app.post('/api/fresh-start', owner, rateLimit({ windowMs: 3600000, max: lim(8) }
 }));
 
 // ---------- links sent to hotels: no login, a long random code in the address ----------
-const page = (title, body) => `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex"><title>${e_(title)}</title><link rel="icon" href="/favicon.ico"><link rel="stylesheet" href="/fonts.css"><link rel="stylesheet" href="/app.css?v=1"><link rel="stylesheet" href="/commercial.css?v=1"></head><body class="pub"><main>${body}</main></body></html>`;
+const page = (title, body) => `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex"><title>${e_(title)}</title><link rel="icon" href="/favicon.ico"><link rel="stylesheet" href="/fonts.css"><link rel="stylesheet" href="/app.css?v=1"><link rel="stylesheet" href="/commercial.css?v=4"></head><body class="pub"><main>${body}</main></body></html>`;
 const pubLimit = rateLimit({ windowMs: 60000, max: lim(60), standardHeaders: true, legacyHeaders: false, message: 'Too many tries. Wait a minute.' });
 const byToken = async (M, t) => { const d = /^[\w-]{20,30}$/.test(t) ? await M.findOne({ token: t }).lean() : null; if (!d) throw new InputError('This link does not open anything. Please ask us for a new one.', { status: 404 }); return d; };
 app.get('/b/:token', pubLimit, wrap(async (req, res) => {
@@ -458,8 +460,12 @@ app.get('/c/:token', pubLimit, wrap(async (req, res) => sendChallan(await byToke
 
 // ---------- the app itself ----------
 const LINKS = path.join(ROOT, 'server/assetlinks.json');
-app.get('/.well-known/assetlinks.json', (req, res) => { let own = []; try { own = JSON.parse(readFileSync(LINKS, 'utf8')).fingerprints; } catch { /* no Android build yet */ } const all = [...own, ...String(process.env.ANDROID_SHA256 || '').split(',').map((x) => x.trim()).filter(Boolean)]; res.json(all.length ? [{ relation: ['delegate_permission/common.handle_all_urls'], target: { namespace: 'android_app', package_name: 'com.washbae.commercial', sha256_cert_fingerprints: all } }] : []); });
-app.get('/app.apk', (req, res, next) => { const f = path.join(ROOT, 'public/washbae-commercial.apk'); if (!existsSync(f)) return next(); res.set({ 'Content-Type': 'application/vnd.android.package-archive', 'Content-Disposition': 'attachment; filename="Washbae-Commercial.apk"' }); res.sendFile(f); });
+app.get('/.well-known/assetlinks.json', (req, res) => { let own = []; try { own = JSON.parse(readFileSync(LINKS, 'utf8')).fingerprints; } catch { /* no Android build yet */ } const all = [...own, ...String(process.env.ANDROID_SHA256 || '').split(',').map((x) => x.trim()).filter(Boolean)]; res.json(all.length ? ['com.washbae.commercial', 'com.washbae.commercial.staff', 'com.washbae.commercial.owner'].map((name) => ({ relation: ['delegate_permission/common.handle_all_urls'], target: { namespace: 'android_app', package_name: name, sha256_cert_fingerprints: all } })) : []); });
+for (const k of ['staff', 'owner']) app.get(`/${k}.apk`, (req, res, next) => { const f = path.join(ROOT, `public/washbae-${k}.apk`); if (!existsSync(f)) return next(); res.set({ 'Content-Type': 'application/vnd.android.package-archive', 'Content-Disposition': `attachment; filename="Washbae-${k === 'owner' ? 'Owner' : 'Staff'}.apk"` }); res.sendFile(f); });
+app.get('/app.apk', (req, res) => res.redirect('/get'));
+app.get('/get', (req, res) => res.send(page('Washbae apps', `<img class="publogo" src="/brand/washbae-wordmark.png" alt="Washbae"><h1>Get the app</h1>
+  ${[['staff', 'Washbae Staff', 'For labour: pickup and delivery', 'பணியாளர்களுக்கு: பிக்கப், டெலிவரி'], ['owner', 'Washbae Owner', 'For the owner: bills, dues, expenses, profit', 'உரிமையாளருக்கு']].map(([k, n, t, ta]) => `<section class="card"><div class="getapp"><img src="/brand/app-${k}.png" alt="" width="64" height="64"><div><b>${n}</b><br><small class="muted">${t}<br><span lang="ta">${ta}</span></small></div></div><a class="btn ${k === 'staff' ? 'primary' : ''} block" href="/${k}.apk">Download ${n}</a></section>`).join('')}
+  <section class="card"><b>To install on Android</b><p>1. Download, then open the file.<br>2. If the phone asks, allow installing from this browser.<br>3. If Play Protect shows a warning, choose More details, then Install anyway. It appears because the app is not from the Play Store.<br>4. Open the app and enter your own PIN.</p><p><b>iPhone:</b> open <a href="/">the website</a> in Safari, tap Share, then Add to Home Screen.</p></section>`)));
 app.use(express.static(path.join(ROOT, 'public'), { setHeaders: (res, f) => res.set('Cache-Control', /\.(woff2|png|ico)$/.test(f) ? 'public, max-age=604800' : 'no-cache') }));
 app.use('/api', (req, res) => res.status(404).json({ error: 'Not found' }));
 app.use((req, res) => res.status(404).send(page('Not found', '<section class="card"><h1>Page not found</h1><p><a href="/">Open the app</a></p></section>')));

@@ -36,3 +36,6 @@ Every night the app copies everything, reads the copy back to check it, and keep
 For a copy from GitHub, unzip it and also give `BACKUP_KEY=...`; the file ends in `.json.gz.enc`.
 
 `MONGODB_URI=... DB_NAME=new_name node scripts/restore.mjs backup.json`, then point the app at that database. Labour PINs are not in backups and must be set again.
+
+## The two phone apps
+`android/` makes both: `APP_KIND=staff` gives Washbae Staff (pickup and delivery), `APP_KIND=owner` gives Washbae Owner. GitHub builds them when `android/` changes and puts them on the website: `/get`, `/staff.apk`, `/owner.apk`. Each app refuses the other's PIN. With the secret `ANDROID_KEY_PASSWORD`, running "Android app" by hand also makes the two Play Store files.

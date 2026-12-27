@@ -95,6 +95,10 @@ test('items: own types, order, and delete only when never used', async () => {
   await O.call('PATCH', '/api/item-types', { from: 'Lobby', to: 'Front office' }); assert.equal((await O.get('/api/items'))[0].group, 'Front office');
   const used = (await O.get('/api/items')).find((i) => i.used); assert.equal((await O.call('DELETE', `/api/items/${used._id}`)).status, 409); assert.equal((await L.call('DELETE', `/api/items/${it._id}`)).status, 403); assert.equal((await O.call('DELETE', `/api/items/${it._id}`)).status, 200); assert.ok(!(await O.get('/api/items')).some((i) => i.name === 'Sofa cover'));
 });
+test('each phone app takes its own people only', async () => {
+  const X = client(); assert.equal((await X.call('POST', '/api/login', { pin: '4321', app: 'staff' })).status, 403); assert.equal((await X.get('/api/session')).user, null); assert.equal((await X.call('POST', '/api/login', { pin: '2580', app: 'owner' })).status, 403); assert.equal((await X.call('POST', '/api/login', { pin: '4321', app: 'owner' })).status, 200);
+  const p = await fetch(`${URL_}/get`); assert.equal(p.status, 200); assert.match(await p.text(), /staff\.apk[\s\S]*owner\.apk/); assert.deepEqual((await (await fetch(`${URL_}/.well-known/assetlinks.json`)).json()).map((x) => x.target.package_name), ['com.washbae.commercial', 'com.washbae.commercial.staff', 'com.washbae.commercial.owner']);
+});
 test('switching a labour login off works at once; a fresh start keeps the setup', async () => {
   await O.patch(`/api/users/${labour._id}`, { active: false }); assert.equal((await L.call('GET', '/api/boot')).status, 401); assert.equal((await O.call('POST', '/api/fresh-start', { confirm: 'START FRESH', pin: '0000' })).status, 400); await O.post('/api/fresh-start', { confirm: 'START FRESH', pin: '4321' });
   const h = await O.get('/api/hotels'); assert.equal(h.length, 2); assert.equal((await O.get('/api/bills/todo')).list.length, 0); assert.equal((await O.post('/api/entries', { kind: 'in', hotel: inn._id, lines: lines({ 'Bed sheet, single': 1 }) })).no, 'IN-0001'); assert.equal((await O.call('POST', '/api/fresh-start', { confirm: 'START FRESH', pin: '4321' })).status, 400);

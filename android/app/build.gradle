@@ -20,12 +20,17 @@ plugins {
     id 'com.android.application'
 }
 
+// One project, two apps: APP_KIND=staff or APP_KIND=owner (staff if not given). They differ in name, icon, first page and shortcuts.
+def kind = System.getenv("APP_KIND") == 'owner' ? 'owner' : 'staff'
+def site = 'https://washbae-commercial.onrender.com'
+def link = { name, hash, n -> [name: name, short_name: name, url: "$site/?app=$kind#/$hash".toString(), icon: "shortcut_$n".toString()] }
+
 def twaManifest = [
-    applicationId: 'com.washbae.commercial',
+    applicationId: "com.washbae.commercial.$kind".toString(),
     hostName: 'washbae-commercial.onrender.com', // The domain being opened in the TWA.
-    launchUrl: '/', // The start path for the TWA. Must be relative to the domain.
-    name: 'Washbae Commercial', // The application name.
-    launcherName: 'WB Commercial', // The name shown on the Android Launcher.
+    launchUrl: "/?app=$kind".toString(), // The start path for the TWA. Must be relative to the domain.
+    name: kind == 'owner' ? 'Washbae Owner' : 'Washbae Staff', // The application name.
+    launcherName: kind == 'owner' ? 'WB Owner' : 'WB Staff', // The name shown on the Android Launcher.
     themeColor: '#1B1814', // The color used for the status bar.
     themeColorDark: '#16130F', // The color used for the dark status bar.
     navigationColor: '#1B1814', // The color used for the navigation bar.
@@ -39,7 +44,7 @@ def twaManifest = [
     // - short_name: Shorter string used if |name| is too long.
     // - url: Absolute path of the URL to launch the app with (e.g '/create').
     // - icon: Name of the resource in the drawable folder to use as an icon.
-    shortcuts: [[name:'Inward', short_name:'Inward', url:'/#/in', icon:'shortcut_0'],[name:'Outward', short_name:'Outward', url:'/#/out', icon:'shortcut_1']],
+    shortcuts: kind == 'owner' ? [link('Bills', 'bills', 0), link('Dues', 'dues', 1)] : [link('Pickup', 'in', 0), link('Delivery', 'out', 1)],
     // The duration of fade out animation in milliseconds to be played when removing splash screen.
     splashScreenFadeOutDuration: 300,
     generatorApp: 'bubblewrap-cli', // Application that generated the Android Project
@@ -54,12 +59,12 @@ android {
     compileSdkVersion 36
     namespace "com.washbae.commercial"
     defaultConfig {
-        applicationId "com.washbae.commercial"
+        applicationId twaManifest.applicationId
         minSdkVersion 24
         targetSdkVersion 36
         // Each cloud build gets a higher number, which Play requires for every upload.
         versionCode Integer.parseInt(System.getenv("VERSION_CODE") ?: "1")
-        versionName "1.0.0"
+        versionName "1.1.0"
 
         // The name for the application
         resValue "string", "appName", twaManifest.name
@@ -151,6 +156,8 @@ android {
 
         
     }
+    // The icons of this app, on top of the shared ones.
+    sourceSets { debug { res.srcDirs += "src/$kind/res" }; release { res.srcDirs += "src/$kind/res" } }
     // Signed with the upload key in the cloud build (see .github/workflows/android.yml).
     // Google Play re-signs the app with its own key (Play App Signing).
     signingConfigs {
@@ -215,7 +222,7 @@ task generateShorcutsFile {
                     'intent'(
                             'android:action': 'android.intent.action.MAIN',
                             'android:targetPackage': twaManifest.applicationId,
-                            'android:targetClass': twaManifest.applicationId + '.LauncherActivity',
+                            'android:targetClass': 'com.washbae.commercial.LauncherActivity',
                             'android:data': s.url)
                     'categories'('android:name': 'android.intent.category.LAUNCHER')
                 }
