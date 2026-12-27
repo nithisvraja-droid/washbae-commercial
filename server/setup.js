@@ -20,7 +20,9 @@ export async function setupOnce(raw) {
     else if (!it.group && x.group) { it.group = text(x.group, 40, 'type'); await it.save(); }
     ids.push(String(it._id));
   }
-  if (ids.length && !(await AuditLog.exists({ action: 'Item order changed' }))) { all = await Item.find().sort({ sort: 1 }); const order = [...ids, ...all.map((i) => String(i._id)).filter((i) => !ids.includes(i))]; for (const [i, x] of order.entries()) await Item.updateOne({ _id: x }, { $set: { sort: i + 1 } }); }
+  for (const x of d.items || []) if (x.same) { const it = find(x.name), base = find(x.same); if (!base) throw new Error(`No item called ${x.same}`); if (!it.sameAs) { it.sameAs = base._id; await it.save(); } }
+  if (d.order) { all = await Item.find().sort({ sort: 1 }); const first = d.order.map((name) => { const it = find(name); if (!it) throw new Error(`No item called ${name}`); return String(it._id); }); for (const [i, x] of [...first, ...all.map((i) => String(i._id)).filter((i) => !first.includes(i))].entries()) await Item.updateOne({ _id: x }, { $set: { sort: i + 1 } }); }
+  else if (ids.length && !(await AuditLog.exists({ action: 'Item order changed' }))) { all = await Item.find().sort({ sort: 1 }); const order = [...ids, ...all.map((i) => String(i._id)).filter((i) => !ids.includes(i))]; for (const [i, x] of order.entries()) await Item.updateOne({ _id: x }, { $set: { sort: i + 1 } }); }
   all = await Item.find(); const hotels = await Hotel.find();
   for (const x of d.hotels || []) {
     const g = x.gstin ? gstin(x.gstin) : ''; let h = hotels.find((o) => (g && o.gstin === g) || hkey(o.name) === hkey(x.name));

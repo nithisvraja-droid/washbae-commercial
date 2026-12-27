@@ -26,11 +26,28 @@ export async function linen(hotel) {
   const rows = await Entry.aggregate([{ $match: { ...live, ...(hotel ? { hotel: oid(hotel, 'hotel') } : {}) } }, { $unwind: '$lines' }, { $group: { _id: { hotel: '$hotel', item: '$lines.item' }, qty: { $sum: signed } } }]);
   return rows.map((r) => ({ hotel: String(r._id.hotel), item: String(r._id.item), qty: q2(r.qty) })).filter((r) => r.qty);
 }
-export const rateFor = (hotel, item) => hotel.rates?.find((r) => String(r.item) === String(item._id))?.paise ?? item.ratePaise ?? null;
+/** Linen counts, and every inward that still has pieces with us: { _id, no, date, lines: [{ item, soiled, left }] }.
+ *  An outward made from an inward reduces that inward. Any other outward or correction uses up the oldest ones first.
+ *  loose: pieces with us that came by no inward, such as the first count. */
+export async function stock(hotel) {
+  const rows = await Entry.aggregate([{ $match: { ...live, ...(hotel ? { hotel: oid(hotel, 'hotel') } : {}) } }, { $unwind: '$lines' }, { $group: { _id: { hotel: '$hotel', item: '$lines.item', src: { $cond: [{ $ne: ['$kind', 'out'] }, '$_id', { $ifNull: ['$src', ''] }] } }, qty: { $sum: signed } } }]);
+  const ids = [...new Set(rows.filter((r) => r._id.src && r.qty > 0).map((r) => String(r._id.src)))];
+  const ins = await Entry.find({ _id: { $in: ids }, kind: { $ne: 'out' }, ...live }).select('kind no hotel date createdAt lines clientId by').sort({ date: 1, createdAt: 1 }).lean(); const known = new Map(ins.map((e) => [String(e._id), e]));
+  const groups = new Map(); for (const r of rows) { const k = `${r._id.hotel}|${r._id.item}`; const g = groups.get(k) || { hotel: String(r._id.hotel), item: String(r._id.item), qty: 0, pool: 0, open: new Map() }; g.qty = q2(g.qty + r.qty); if (r.qty > 0 && known.has(String(r._id.src))) g.open.set(String(r._id.src), q2(r.qty)); else g.pool = q2(g.pool + r.qty); groups.set(k, g); }
+  const left = new Map(ins.map((e) => [String(e._id), {}])); const loose = [];
+  for (const g of groups.values()) { let owed = Math.max(0, -g.pool), more = 0; for (const e of ins) { const q = g.open.get(String(e._id)); if (!q) continue; const used = Math.min(q, owed); owed = q2(owed - used); if (e.kind === 'in') left.get(String(e._id))[g.item] = q2(q - used); else more = q2(more + q - used); } if (more > 0) loose.push({ hotel: g.hotel, item: g.item, qty: more }); }
+  const open = ins.filter((e) => e.kind === 'in').map((e) => ({ _id: String(e._id), cid: e.clientId, no: e.no, hotel: String(e.hotel), date: e.date, by: e.by?.name || '', lines: e.lines.map((l) => ({ item: String(l.item), name: l.name, unit: l.unit, soiled: l.qty, left: left.get(String(e._id))[String(l.item)] || 0, remark: l.remark || undefined })) })).filter((e) => e.lines.some((l) => l.left > 0));
+  return { linen: [...groups.values()].filter((g) => g.qty).map(({ hotel: h, item, qty: n }) => ({ hotel: h, item, qty: n })), open, loose };
+}
+/** The hotel's own rate, or that of the item it is billed with (base), or the common rate. */
+export const rateFor = (hotel, item, base) => { const own = (i) => i && hotel.rates?.find((r) => String(r.item) === String(i._id))?.paise; return own(item) ?? own(base) ?? item.ratePaise ?? base?.ratePaise ?? null; };
+const baseOf = (it, items) => (it.sameAs ? items.get(String(it.sameAs)) : undefined);
+/** "Pillow cover" reads "Pillow cover (white)" on the challan when there is also a "Pillow cover (colour)". */
+export function challanNames(items) { const twins = new Set(items.filter((i) => i.active !== false && i.sameAs && /\(colou?r\)\s*$/i.test(i.name)).map((i) => String(i.sameAs))); return (i) => (twins.has(String(i._id)) ? { name: `${i.name} (white)`, nameTa: i.nameTa && `${i.nameTa} (வெள்ளை)` } : { name: i.name, nameTa: i.nameTa }); }
 
 async function readLines(raw, hotel, { adjust = false } = {}) {
   if (!Array.isArray(raw) || raw.length > 80) throw new InputError('Enter the pieces');
-  const items = new Map((await Item.find().lean()).map((i) => [String(i._id), i])); const seen = new Set(); const out = [];
+  const items = new Map((await Item.find().lean()).map((i) => [String(i._id), i])); const seen = new Set(); const out = []; const label = challanNames([...items.values()]);
   for (const l of raw) {
     const it = items.get(String(l.item)); if (!it) throw new InputError('One of the items is not in the item list any more');
     const neg = adjust && String(l.qty).trim().startsWith('-');
@@ -39,7 +56,8 @@ async function readLines(raw, hotel, { adjust = false } = {}) {
     if (seen.has(String(it._id))) throw new InputError(`${it.name} is entered twice`); seen.add(String(it._id));
     const damaged = qty(l.damaged, it.unit, it.name);
     if (damaged > n) throw new InputError(`${it.name}: damaged pieces are more than the total`);
-    out.push({ item: it._id, name: it.name, unit: it.unit, sort: it.sort, qty: neg ? -n : n, damaged: damaged || undefined, ratePaise: rateFor(hotel, it) });
+    const base = baseOf(it, items); const { name } = label(it);
+    out.push({ item: it._id, name, unit: it.unit, sort: it.sort, qty: neg ? -n : n, damaged: damaged || undefined, remark: text(l.remark, 60, 'remark') || undefined, ...(base ? { as: base._id, asName: base.name } : name !== it.name ? { asName: it.name } : {}), ratePaise: rateFor(hotel, it, base) });
   }
   if (!out.length) throw new InputError('Enter at least one item');
   return out.sort((a, b) => a.sort - b.sort);
@@ -55,6 +73,20 @@ async function shortage(hotel, kind, lines, skip) {
 }
 const shortMsg = (s) => s.map((x) => `${x.name}: only ${x.have} ${x.unit === 'kg' ? 'kg' : ''} with us`.replace('  ', ' ')).join('; ');
 
+/** The inward an outward answers: by its id, or by the phone's own id when it was entered without internet. */
+async function inwardOf(v, hotel) {
+  if (!v) return null; const s = text(v, 60, 'inward'); const e = await Entry.findOne({ ...(/^[0-9a-f]{24}$/.test(s) ? { _id: oid(s) } : { clientId: s }), kind: 'in', hotel, ...live }).lean();
+  if (!e) throw new InputError('This inward was cancelled or is not found. Open Outward again.', { status: 409 }); return e;
+}
+/** What the challan prints beside each item: how many were due, and which items stayed behind. was = this outward before a correction. */
+async function against(hotel, src, lines, was) {
+  const s = await stock(hotel); const o = src && s.open.find((x) => x._id === String(src)); const have = new Map((src ? o?.lines || [] : s.linen).map((l) => [String(l.item), Math.max(0, src ? l.left : l.qty)]));
+  if (was) { was.lines.forEach((l) => have.set(String(l.item), q2((have.get(String(l.item)) || 0) + l.qty))); }
+  const short = src ? lines.filter((l) => l.qty > (have.get(String(l.item)) || 0)).map((l) => ({ item: String(l.item), name: l.name, unit: l.unit, have: have.get(String(l.item)) || 0, short: q2(l.qty - (have.get(String(l.item)) || 0)) })) : [];
+  const due = was ? new Map([...was.lines, ...(was.rest || [])].map((l) => [String(l.item), l.soiled ?? l.qty])) : have; lines.forEach((l) => { l.soiled = due.get(String(l.item)) || 0; });
+  const items = await Item.find().lean(); const label = challanNames(items); const rest = items.filter((i) => due.get(String(i._id)) > 0 && !lines.some((l) => String(l.item) === String(i._id))).map((i) => ({ item: i._id, name: label(i).name, unit: i.unit, sort: i.sort, soiled: due.get(String(i._id)) })).sort((a, b) => a.sort - b.sort);
+  return { short, rest };
+}
 const SIGN = /^data:image\/png;base64,[A-Za-z0-9+/=]{50,60000}$/;
 function people(b) {
   if (b.sign && !SIGN.test(b.sign)) throw new InputError('The signature could not be read. Please sign again.');
@@ -77,11 +109,15 @@ export async function saveEntry(b, user) {
     if (!hotel.active) throw new InputError(`${hotel.name} is switched off. Ask the owner.`);
     const date = entryDay(b.date, user); const lines = await readLines(b.lines, hotel, { adjust: kind === 'adjust' });
     if (kind === 'adjust') text(b.note, 200, 'the reason', true);
+    const src = kind === 'out' ? await inwardOf(b.src, hotel._id) : null; let rest;
     if (kind !== 'in') {
+      if (src && date < src.date) throw new InputError(`This cannot go out before it came in (${showDay(src.date)})`);
+      const a = kind === 'out' ? await against(hotel._id, src?._id, lines) : { short: [] }; rest = a.rest;
+      if (a.short.length && !(owner(user) && b.force)) throw new InputError(`${a.short.map((x) => `${x.name}: only ${x.have} left from ${src.no}`).join('; ')}.${owner(user) ? '' : ' Check the count, or ask the owner.'}`, { short: a.short, status: 409 });
       const short = await shortage(hotel._id, kind, lines);
       if (short.length && !(owner(user) && b.force)) throw new InputError(`${shortMsg(short)}.${owner(user) ? '' : ' Check the count, or ask the owner.'}`, { short, status: 409 });
     }
-    const entry = await Entry.create({ kind, no: await entryNo(kind, hotel.type), hotel: hotel._id, hotelName: hotel.name, hotelType: hotel.type, date, lines, ...people(b), noCharge: owner(user) && kind === 'out' && b.noCharge ? true : undefined, by: { id: user._id, name: user.name }, clientId });
+    const entry = await Entry.create({ kind, no: await entryNo(kind, hotel.type), hotel: hotel._id, hotelName: hotel.name, hotelType: hotel.type, date, lines, ...(src ? { src: src._id, srcNo: src.no } : {}), ...(rest ? { rest } : {}), ...people(b), noCharge: owner(user) && kind === 'out' && b.noCharge ? true : undefined, by: { id: user._id, name: user.name }, clientId });
     return { entry };
   });
 }
@@ -97,10 +133,11 @@ export async function changeEntry(id, b, user) {
     const hotel = await need(Hotel, e.hotel, 'hotel'); const was = { date: e.date, lines: e.toObject().lines, note: e.note, noCharge: e.noCharge };
     const lines = await readLines(b.lines, hotel, { adjust: e.kind === 'adjust' });
     lines.forEach((l) => { const old = e.lines.find((x) => String(x.item) === String(l.item)); if (old?.ratePaise != null) l.ratePaise = old.ratePaise; });
-    const short = await shortage(e.hotel, e.kind, lines, e);
+    const a = e.kind === 'out' ? await against(e.hotel, e.src, lines, e.toObject()) : { short: [] };
+    const short = [...a.short, ...await shortage(e.hotel, e.kind, lines, e)].filter((x, i, L) => L.findIndex((y) => y.item === x.item) === i);
     if (short.length && !(owner(user) && b.force)) throw new InputError(`${shortMsg(short)}. Check the count.`, { short, status: 409 });
     if (b.date && b.date !== e.date) e.date = entryDay(b.date, user);
-    Object.assign(e, { lines, ...people({ ...b, sign: undefined }) });
+    Object.assign(e, { lines, ...(a.rest ? { rest: a.rest } : {}), ...people({ ...b, sign: undefined }) });
     if (owner(user) && e.kind === 'out') e.noCharge = b.noCharge ? true : undefined;
     e.ask = undefined; e.edits.push({ at: new Date(), by: { id: user._id, name: user.name }, was });
     await e.save(); return { entry: e, was };
@@ -112,6 +149,7 @@ export async function voidEntry(id, reason, user, force) {
     const e = await need(Entry, id, 'entry');
     if (e.void?.at) throw new InputError('Already cancelled');
     if (e.bill) throw new InputError('This is already on a bill. Cancel the bill first.');
+    const outs = e.kind === 'in' ? await Entry.find({ src: e._id, ...live }).select('no').lean() : []; if (outs.length) throw new InputError(`${outs.map((x) => x.no).join(', ')} was sent out from this inward. Cancel that first.`, { status: 409 });
     if (!mayEdit(e, user)) throw new InputError('Only the owner can cancel this now', { status: 403 });
     const short = await shortage(e.hotel, e.kind, [], e);
     if (short.length && !(owner(user) && force)) throw new InputError('Some of these pieces were already given back, so this cannot be cancelled', { short, status: 409 });
@@ -125,7 +163,7 @@ export async function reRate(hotels, applyFrom) {
   for (const h of hotels) await serial(h._id, async () => {
     for (const e of await Entry.find({ hotel: h._id, kind: 'out', bill: null, ...live })) {
       let hit = false;
-      e.lines.forEach((l) => { const r = items.get(String(l.item)) && rateFor(h, items.get(String(l.item))); if (r != null && r !== l.ratePaise && (l.ratePaise == null || (applyFrom && e.date >= applyFrom))) { l.ratePaise = r; hit = true; } });
+      e.lines.forEach((l) => { const it = items.get(String(l.item)); const r = it && rateFor(h, it, baseOf(it, items)); if (r != null && r !== l.ratePaise && (l.ratePaise == null || (applyFrom && e.date >= applyFrom))) { l.ratePaise = r; hit = true; } });
       if (hit) { e.markModified('lines'); await e.save(); n += 1; }
     }
   });

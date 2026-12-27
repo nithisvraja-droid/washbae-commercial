@@ -12,7 +12,7 @@ import * as B from './backup.js';
 import { ALL, User, Settings, Item, Hotel, Entry, Bill, Payment, Credit, Supplier, Worker, Attendance, Expense, Material, MaterialUse, CashEntry, AuditLog, ErrorLog, Counter, creditNo, paymentNo, expenseNo, cashNo } from './models.js';
 import * as C from './core.js';
 import { InputError, today, addDays, addMonths, monthOf, monthStart, monthEnd, showDay, showMonth, rupees, text, money, optMoney, q2 } from './core.js';
-import { oid, live, need, shop, resetShop, serial, linen, saveEntry, changeEntry, voidEntry, reRate, draft, makeBill, cancelBill, toBill, accounts, valueOf, pieces, kilos, mayEdit } from './service.js';
+import { oid, live, need, shop, resetShop, serial, linen, stock, challanNames, saveEntry, changeEntry, voidEntry, reRate, draft, makeBill, cancelBill, toBill, accounts, valueOf, pieces, kilos, mayEdit } from './service.js';
 import { challanPdf, billPdf, ledgerPdf } from './docs.js';
 
 const ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -80,8 +80,8 @@ app.get('/api/session', wrap(async (req, res) => {
 
 // What the entry screens need. Labour gets names and counts only: no rates, dues or phone numbers.
 app.get('/api/boot', anyone, wrap(async (req, res) => {
-  const o = req.user.role === 'owner'; const [hotels, items, stock] = await Promise.all([Hotel.find({ active: true }).sort({ name: 1 }).lean(), Item.find({ active: true }).sort({ sort: 1, name: 1 }).lean(), linen()]);
-  res.json({ today: today(), hotels: hotels.map((h) => ({ _id: h._id, name: h.name, type: h.type, items: (h.rates || []).map((r) => r.item), address: h.address, ...(o ? { phone: h.phone } : {}) })), items: C.arrange(items).map((i) => ({ _id: i._id, name: i.name, nameTa: i.nameTa, unit: i.unit, group: i.group || '' })), linen: stock });
+  const o = req.user.role === 'owner'; const [hotels, items, st] = await Promise.all([Hotel.find({ active: true }).sort({ name: 1 }).lean(), Item.find({ active: true }).sort({ sort: 1, name: 1 }).lean(), stock()]); const label = challanNames(items);
+  res.json({ today: today(), hotels: hotels.map((h) => ({ _id: h._id, name: h.name, type: h.type, items: (h.rates || []).map((r) => r.item), address: h.address, ...(o ? { phone: h.phone } : {}) })), items: C.arrange(items).map((i) => ({ _id: i._id, ...label(i), unit: i.unit, group: i.group || '', sameAs: i.sameAs || undefined })), ...st });
 }));
 
 // ---------- inward and outward ----------
@@ -105,11 +105,17 @@ app.post('/api/entries', anyone, wrap(async (req, res) => {
   if (!twin) log(req, `${KIND[entry.kind]} entered`, 'entry', entry.no, `${entry.hotelName}: ${sumLines(entry)}`);
   res.status(twin ? 200 : 201).json(entryView(req, entry));
 }));
+/** For an inward: what is still to be given back, and the outwards made from it. */
+async function given(e) {
+  if (e.kind !== 'in' || e.void?.at) return {}; const [st, outs] = await Promise.all([stock(String(e.hotel)), Entry.find({ src: e._id, ...live }).select('no date by').sort({ date: 1, no: 1 }).lean()]);
+  return { left: Object.fromEntries((st.open.find((x) => x._id === String(e._id))?.lines || []).map((l) => [l.item, l.left])), outs: outs.map((x) => ({ _id: x._id, no: x.no, date: x.date, by: x.by?.name })) };
+}
+const balanceOf = (l) => Math.max(0, q2((l.soiled ?? l.qty ?? 0) - (l.qty || 0)));
 async function readable(req) { const e = await need(Entry, req.params.id, 'entry'); if (req.user.role !== 'owner' && String(e.by?.id) !== String(req.user._id)) throw new InputError('This entry was made by someone else', { status: 403 }); return e; }
 app.get('/api/entries/:id', anyone, wrap(async (req, res) => {
   const e = await readable(req); const h = await Hotel.findById(e.hotel).lean(); const b = e.bill && req.user.role === 'owner' ? await Bill.findById(e.bill).select('no').lean() : null;
-  const link = e.kind === 'adjust' ? '' : `${origin(req)}/c/${e.token}`; const s = await shop();
-  res.json({ ...entryView(req, e), sign: e.sign, billNo: b?.no, link, wa: link && C.waLink(h?.phone, `${s.shopName}\n${e.kind === 'in' ? 'Pickup' : 'Delivery challan'} ${e.no}, ${showDay(e.date)}\n${e.hotelName}\n${e.lines.map((l) => `${l.name}: ${l.qty}${l.unit === 'kg' ? ' kg' : ''}`).join('\n')}\n${link}`) });
+  const link = e.kind === 'adjust' ? '' : `${origin(req)}/c/${e.token}`; const s = await shop(); const back = await given(e); const bal = [...e.lines, ...(e.rest || [])].map((l) => [l.name, balanceOf(l)]).filter((x) => x[1] > 0);
+  res.json({ ...entryView(req, e), sign: e.sign, ...back, billNo: b?.no, link, wa: link && C.waLink(h?.phone, `${s.shopName}\n${e.kind === 'in' ? 'Pickup' : 'Delivery challan'} ${e.no}, ${showDay(e.date)}\n${e.hotelName}\n${e.lines.map((l) => `${l.name}: ${l.qty}${l.unit === 'kg' ? ' kg' : ''}`).join('\n')}${e.kind === 'out' && bal.length ? `\nBalance: ${bal.map((x) => x.join(' ')).join(', ')}` : ''}\n${link}`) });
 }));
 app.patch('/api/entries/:id', anyone, wrap(async (req, res) => { const { entry, was } = await changeEntry(req.params.id, req.body || {}, req.user); log(req, `${KIND[entry.kind]} corrected`, 'entry', entry.no, `${entry.hotelName}: ${sumLines(entry)}`, was, { date: entry.date, lines: entry.toObject().lines }); res.json(entryView(req, entry)); }));
 app.post('/api/entries/:id/void', anyone, wrap(async (req, res) => { const e = await voidEntry(req.params.id, req.body?.reason, req.user, req.body?.force); log(req, `${KIND[e.kind]} cancelled`, 'entry', e.no, e.void.reason); res.json(entryView(req, e)); }));
@@ -118,7 +124,7 @@ app.post('/api/entries/:id/ask', anyone, wrap(async (req, res) => {
   e.ask = { text: text(req.body?.text, 200, 'what is wrong', true), by: me(req), at: new Date() }; await e.save(); log(req, 'Correction asked', 'entry', e.no, e.ask.text); res.json(entryView(req, e));
 }));
 app.post('/api/entries/:id/ask/done', owner, wrap(async (req, res) => { const e = await need(Entry, req.params.id, 'entry'); e.ask = undefined; await e.save(); res.json({ ok: true }); }));
-const sendChallan = async (e, res) => { file(res, `${e.no}.pdf`, 'application/pdf'); challanPdf(e, await Hotel.findById(e.hotel).lean() || {}, await shop(), res); };
+const sendChallan = async (e, res) => { file(res, `${e.no}.pdf`, 'application/pdf'); challanPdf({ ...e, ...await given(e) }, await Hotel.findById(e.hotel).lean() || {}, await shop(), res); };
 app.get('/api/entries/:id/challan.pdf', anyone, wrap(async (req, res) => sendChallan((await readable(req)).toObject(), res)));
 
 // ---------- items and hotels ----------
@@ -127,9 +133,10 @@ app.get('/api/items', owner, wrap(async (req, res) => {
   res.json(C.arrange(L).map((i) => ({ ...i, group: i.group || '', used: u.has(String(i._id)) })));
 }));
 const rateIn = (v) => (String(v ?? '').trim() === '' ? null : money(v, 'rate'));
+async function billedWith(v, self) { if (!v) return null; const it = await need(Item, v, 'item'); if (it.sameAs || String(it._id) === String(self)) throw new InputError('Choose an item that has its own rate'); if (self && await Item.exists({ sameAs: self })) throw new InputError('Another item is already billed with this one'); return it._id; }
 app.post('/api/items', owner, wrap(async (req, res) => {
   const b = req.body || {}; const last = await Item.findOne().sort({ sort: -1 }).lean();
-  const it = await Item.create({ name: text(b.name, 50, 'the item name', true), nameTa: text(b.nameTa, 60, 'Tamil name'), unit: C.UNITS.includes(b.unit) ? b.unit : 'pc', group: text(b.group, 40, 'the type'), varies: b.varies === true || b.varies === 'on', ratePaise: rateIn(b.rate), sort: (last?.sort || 0) + 1 });
+  const it = await Item.create({ name: text(b.name, 50, 'the item name', true), nameTa: text(b.nameTa, 60, 'Tamil name'), unit: C.UNITS.includes(b.unit) ? b.unit : 'pc', group: text(b.group, 40, 'the type'), varies: b.varies === true || b.varies === 'on', sameAs: await billedWith(b.sameAs), ratePaise: rateIn(b.rate), sort: (last?.sort || 0) + 1 });
   log(req, 'Item added', 'setup', it.name); res.status(201).json(it);
 }));
 app.patch('/api/items/:id', owner, wrap(async (req, res) => {
@@ -137,6 +144,7 @@ app.patch('/api/items/:id', owner, wrap(async (req, res) => {
   if (b.name !== undefined) it.name = text(b.name, 50, 'the item name', true); if (b.nameTa !== undefined) it.nameTa = text(b.nameTa, 60, 'Tamil name'); if (b.group !== undefined) it.group = text(b.group, 40, 'the type');
   if (b.unit !== undefined && b.unit !== it.unit) { if (await Entry.exists({ 'lines.item': it._id })) throw new InputError('This item already has entries, so its unit cannot change. Add a new item instead.'); it.unit = C.UNITS.includes(b.unit) ? b.unit : it.unit; }
   if (b.rate !== undefined) it.ratePaise = rateIn(b.rate); if (b.active !== undefined) it.active = Boolean(b.active); if (b.varies !== undefined) it.varies = Boolean(b.varies);
+  if (b.sameAs !== undefined) it.sameAs = await billedWith(b.sameAs, it._id);
   await it.save(); const filled = b.rate !== undefined ? await reRate(await Hotel.find().lean()) : 0;
   log(req, 'Item changed', 'setup', it.name, '', { name: was.name, type: was.group, rate: was.ratePaise, active: was.active }, { name: it.name, type: it.group, rate: it.ratePaise, active: it.active }); res.json({ ...it.toObject(), filled });
 }));
@@ -144,6 +152,7 @@ app.patch('/api/items/:id', owner, wrap(async (req, res) => {
 app.delete('/api/items/:id', owner, wrap(async (req, res) => {
   const it = await need(Item, req.params.id, 'item'); if (await Entry.exists({ 'lines.item': it._id })) throw new InputError('This item is already in entries, so it cannot be deleted. Switch off "In use" and it will not be shown any more.', { status: 409 });
   for (const h of await Hotel.find({ 'rates.item': it._id })) { h.rates = h.rates.filter((x) => String(x.item) !== String(it._id)); await h.save(); }
+  if (await Item.exists({ sameAs: it._id })) throw new InputError('Another item is billed together with this one. Change that first.', { status: 409 });
   await Item.deleteOne({ _id: it._id }); log(req, 'Item deleted', 'setup', it.name); res.json({ ok: true });
 }));
 app.put('/api/items-order', owner, wrap(async (req, res) => {

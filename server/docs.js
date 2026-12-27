@@ -66,21 +66,29 @@ function finish(doc, note, stamp) {
   doc.end();
 }
 
-/** Delivery challan. Pieces only: the hotel's staff who sign it do not see rates. */
+/** The challan, laid out like the shop's printed book: Soiled, Fresh, Balance, Remark. Pieces only: the hotel's staff who sign it do not see rates. */
 export function challanPdf(e, hotel, s, out) {
-  const isIn = e.kind === 'in'; const doc = open(out, `${e.no} ${e.hotelName}`);
-  let y = head(doc, s, isIn ? 'Pickup slip' : e.hotelType === 'daily' ? 'Delivery slip' : 'Delivery challan', [['No.', e.no], ['Date', showDay(e.date)], ...(e.vehicle ? [['Vehicle', e.vehicle]] : [])]);
-  y = party(doc, isIn ? 'Collected from' : 'Delivered to', { ...hotel, name: hotel.name || e.hotelName }, y) + 16;
-  const dmg = e.lines.some((l) => l.damaged);
-  const cols = [{ t: '#', w: 30, f: (l) => e.lines.indexOf(l) + 1 }, { t: 'Item', w: dmg ? 285 : 355, f: (l) => l.name }, ...(dmg ? [{ t: 'Damaged', w: 70, a: 'right', f: (l) => l.damaged || '' }] : []), { t: 'Unit', w: 50, a: 'right', f: (l) => l.unit }, { t: 'Quantity', w: 80, a: 'right', f: (l) => n(l.qty) }];
-  const pc = e.lines.reduce((t, l) => t + (l.unit === 'pc' ? l.qty : 0), 0), kg = q2(e.lines.reduce((t, l) => t + (l.unit === 'kg' ? l.qty : 0), 0));
-  y = table(doc, cols, e.lines, y, { bottom: 170, sum: (c) => (c.t === 'Item' ? 'Total' : c.t === 'Quantity' ? [pc && `${n(pc)} pc`, kg && `${n(kg)} kg`].filter(Boolean).join('\n') : '') });
-  if (e.note) y = put(doc, `Note: ${e.note}`, M, y + 12, { size: 9, w: 515 });
-  if (e.noCharge) y = put(doc, 'No charge for this delivery (rewash).', M, y + 8, { size: 9, w: 515 });
-  y = Math.max(y + 30, doc.page.height - 160); const R = doc.page.width - M;
-  if (e.sign) try { doc.image(Buffer.from(e.sign.split(',')[1], 'base64'), M, y - 6, { fit: [170, 52] }); } catch { /* unreadable signature: leave the line blank to sign by hand */ }
-  rule(doc, y + 50, M, M + 190, INK); rule(doc, y + 50, R - 190, R, INK);
-  put(doc, `${isIn ? 'Given by' : 'Received by'}${e.person ? `: ${e.person}` : ' (hotel)'}`, M, y + 55, { size: 8.5, color: SOFT }); put(doc, `For ${s.shopName}${e.by?.name ? `: ${e.by.name}` : ''}`, R - 190, y + 55, { size: 8.5, color: SOFT, w: 190, align: 'right' });
+  const isIn = e.kind === 'in'; const doc = open(out, `${e.no} ${e.hotelName}`); const R = doc.page.width - M, W = R - M, mid = M + W * 0.52; const GRID = '#8d8577';
+  const box = (x, y, w, h) => doc.rect(x, y, w, h).lineWidth(0.7).strokeColor(GRID).stroke();
+  // heading: number, title and date across; the shop on the left, the hotel on the right
+  put(doc, `No. ${e.no}`, M + 10, M + 9, { b: 1, size: 11, w: 150 }); put(doc, isIn ? 'INWARD SLIP' : e.hotelType === 'daily' ? 'DELIVERY SLIP' : 'DELIVERY CHALLAN', M, M + 8, { b: 1, size: 13, w: W, align: 'center' }); put(doc, `Date ${showDay(e.date)}`, R - 170, M + 9, { b: 1, size: 10, w: 160, align: 'right' }); const y0 = M + 30;
+  try { doc.image(LOGO, M + 10, y0 + 10, { height: 32 }); } catch { /* no logo file: the name below is enough */ }
+  const a = put(doc, [s.shopName, s.address, s.phone && `Ph ${s.phone}`, s.gstin && `GSTIN ${s.gstin}`].filter(Boolean).join('\n'), M + 10, y0 + 49, { size: 8.5, color: SOFT, w: mid - M - 20 });
+  put(doc, isIn ? 'From' : 'To', mid + 10, y0 + 9, { size: 8, color: SOFT }); let c = put(doc, hotel.name || e.hotelName, mid + 10, y0 + 21, { b: 1, size: 12.5, w: R - mid - 20 }); c = put(doc, [hotel.address, hotel.phone && `Ph ${hotel.phone}`, hotel.gstin && `GSTIN ${hotel.gstin}`].filter(Boolean).join('\n'), mid + 10, c + 2, { size: 8.5, color: SOFT, w: R - mid - 20 });
+  const more = [e.srcNo && `Against inward ${e.srcNo}`, e.outs?.length && `Sent out: ${e.outs.map((o) => o.no).join(', ')}`, e.vehicle && `Vehicle ${e.vehicle}`].filter(Boolean).join('\n'); if (more) c = put(doc, more, mid + 10, c + 4, { size: 9, w: R - mid - 20 });
+  let y = Math.max(a, c) + 10; box(M, M, W, y - M); rule(doc, y0, M, R, GRID); doc.moveTo(mid, y0).lineTo(mid, y).lineWidth(0.7).strokeColor(GRID).stroke();
+  const L = [...e.lines.map((l) => ({ ...l, soiled: isIn ? l.qty : l.soiled ?? l.qty, fresh: isIn ? (e.left ? q2(l.qty - (e.left[String(l.item)] || 0)) : 0) : l.qty })), ...(e.rest || []).map((l) => ({ ...l, fresh: 0 }))].sort((p, q) => (p.sort ?? 0) - (q.sort ?? 0)).map((l) => ({ ...l, bal: Math.max(0, q2(l.soiled - l.fresh)) }));
+  const started = !isIn || L.some((l) => l.fresh); // a new inward leaves Fresh and Balance empty, as on paper
+  const cols = [['No.', 38, 'center', (l, i) => i + 1], ['Particulars', 207, 'left', (l) => `${l.name}${l.unit === 'kg' ? ' (kg)' : ''}`], ['Soiled', 58, 'center', (l) => n(l.soiled)], ['Fresh', 58, 'center', (l) => (started ? n(l.fresh) : '')], ['Balance', 58, 'center', (l) => (started && l.bal ? n(l.bal) : '')], ['Remark', W - 419, 'left', (l) => [l.remark, l.damaged && `Damaged ${l.damaged}`].filter(Boolean).join(', ')]];
+  const row = (cells, h, o = {}) => { let x = M; if (o.fill) doc.rect(M, y, W, h).fill(TINT); cols.forEach(([, w, al], i) => { box(x, y, w, h); put(doc, cells[i], x + 6, y + (o.pad ?? 6), { size: o.size || 10, b: o.b, w: w - 12, align: al }); x += w; }); y += h; };
+  const heading = () => row(cols.map((x) => x[0]), 22, { b: 1, size: 9, fill: 1, pad: 6 }); heading();
+  L.forEach((l, i) => { const cells = cols.map((x) => String(x[3](l, i) ?? '')); doc.font('r').fontSize(10); const h = Math.max(22, ...cells.map((v, k) => doc.heightOfString(v, { width: cols[k][1] - 12, lineGap: 1.5 }) + 10)); if (y + h > doc.page.height - 60) { doc.addPage({ size: 'A4', margin: M }); y = M; heading(); } row(cells, h); });
+  const sum = (k) => { const p = L.reduce((t, l) => t + (l.unit === 'kg' ? 0 : l[k]), 0), g = q2(L.reduce((t, l) => t + (l.unit === 'kg' ? l[k] : 0), 0)); return [p || !g ? n(p) : '', g ? `${n(g)} kg` : ''].filter(Boolean).join(' + '); };
+  if (y > doc.page.height - 190) { doc.addPage({ size: 'A4', margin: M }); y = M; } row(['', 'TOTAL', sum('soiled'), started ? sum('fresh') : '', started ? sum('bal') : '', ''], 26, { b: 1, pad: 8 });
+  const top = y; if (e.note) y = put(doc, `Note: ${e.note}`, M + 10, y + 9, { size: 9, w: W - 20 }); if (e.noCharge) y = put(doc, 'No charge for this delivery (rewash).', M + 10, y + 7, { size: 9, w: W - 20 });
+  if (e.sign) try { doc.image(Buffer.from(e.sign.split(',')[1], 'base64'), mid + 10, y + 8, { fit: [170, 46] }); } catch { /* unreadable signature: leave the line blank to sign by hand */ }
+  if (e.by?.name) put(doc, e.by.name, M + 10, y + 36, { size: 10, w: 200 });
+  put(doc, `Incharge sign, ${s.shopName}`, M + 10, y + 58, { size: 8.5, color: SOFT, w: 240 }); put(doc, `${isIn ? 'Given by' : 'Received by'}${e.person ? `: ${e.person}` : ' (hotel)'}`, mid + 10, y + 58, { size: 8.5, color: SOFT, w: R - mid - 20 }); y += 78; box(M, top, W, y - top);
   finish(doc, isIn ? 'Pieces are counted again at the laundry.' : 'Please check the count when you receive it.', e.void?.at ? 'CANCELLED' : '');
 }
 

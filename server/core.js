@@ -94,11 +94,12 @@ export function billLines(entries, varies = new Set(), amounts = {}) {
   const map = new Map(); const missing = new Set(); const open = new Map();
   for (const e of entries) for (const l of e.lines) {
     if (!(l.qty > 0)) continue;
-    if (l.ratePaise == null && varies.has(String(l.item))) { const x = open.get(String(l.item)) || { item: String(l.item), name: l.name, unit: l.unit, qty: 0, ratePaise: null, sort: l.sort ?? 999 }; x.qty = q2(x.qty + l.qty); open.set(x.item, x); continue; }
-    if (l.ratePaise == null) { missing.add(l.name); continue; }
-    const k = `${l.item}|${l.ratePaise}`;
-    const x = map.get(k) || { item: l.item, name: l.name, unit: l.unit, qty: 0, ratePaise: l.ratePaise, sort: l.sort ?? 999 };
-    x.qty = q2(x.qty + l.qty); map.set(k, x);
+    const id = l.as || l.item, name = l.asName || l.name; // colour pieces are billed together with the white ones
+    if (l.ratePaise == null && varies.has(String(id))) { const x = open.get(String(id)) || { item: String(id), name, unit: l.unit, qty: 0, ratePaise: null, sort: l.sort ?? 999 }; x.qty = q2(x.qty + l.qty); open.set(x.item, x); continue; }
+    if (l.ratePaise == null) { missing.add(name); continue; }
+    const k = `${id}|${l.ratePaise}`;
+    const x = map.get(k) || { item: id, name, unit: l.unit, qty: 0, ratePaise: l.ratePaise, sort: l.sort ?? 999 };
+    x.qty = q2(x.qty + l.qty); x.sort = Math.min(x.sort, l.sort ?? 999); map.set(k, x);
   }
   const ask = [...open.values()].map((x) => ({ item: x.item, name: x.name, unit: x.unit, qty: x.qty, amountPaise: amounts[x.item] ?? null }));
   const lines = [...map.values(), ...[...open.values()].filter((x) => amounts[x.item] != null)].sort((a, b) => a.sort - b.sort || a.name.localeCompare(b.name) || a.ratePaise - b.ratePaise)

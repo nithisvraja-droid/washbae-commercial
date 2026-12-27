@@ -24,7 +24,8 @@ export const Settings = model('Settings', new Schema({
 
 // What is washed. No starting prices: a made-up rate on a real bill is worse than a question.
 export const Item = model('Item', new Schema({
-  name: { type: String, required: true, unique: true }, nameTa: { type: String, default: '' }, unit: { type: String, enum: ['pc', 'kg'], default: 'pc' }, group: String, varies: { type: Boolean, default: false }, // varies: pieces are counted, the amount is typed on the bill
+  name: { type: String, required: true, unique: true }, nameTa: { type: String, default: '' }, unit: { type: String, enum: ['pc', 'kg'], default: 'pc' }, group: String, varies: { type: Boolean, default: false }, sameAs: { type: Id, default: null }, // varies: pieces are counted, the amount is typed on the bill
+  // sameAs: counted on its own line of the challan (Pillow cover, colour) but billed together with that item, at its rate
   // group: the owner's own types: Bedroom, Restaurant...
   ratePaise: { type: Number, default: null }, sort: { type: Number, default: 0 }, active: { type: Boolean, default: true },
 }, stamps));
@@ -42,13 +43,15 @@ export const Hotel = model('Hotel', hotelSchema);
 const entrySchema = new Schema({
   kind: { type: String, enum: ['in', 'out', 'adjust'], required: true }, no: { type: String, required: true, unique: true },
   hotel: { type: Id, required: true }, hotelName: String, hotelType: String, date: { type: String, required: true },
-  lines: [{ _id: false, item: Id, name: String, unit: String, sort: Number, qty: Number, damaged: Number, ratePaise: { type: Number, default: null } }],
+  lines: [{ _id: false, item: Id, name: String, unit: String, sort: Number, qty: Number, damaged: Number, remark: String, soiled: Number, as: Id, asName: String, ratePaise: { type: Number, default: null } }],
+  // An outward answers one inward: src. soiled = what was still to be given back before this trip; rest = items of it that stayed behind.
+  src: { type: Id, default: null }, srcNo: String, rest: [{ _id: false, item: Id, name: String, unit: String, sort: Number, soiled: Number }],
   note: { type: String, default: '' }, vehicle: { type: String, default: '' }, person: { type: String, default: '' }, sign: String, // who at the hotel gave or received, and their signature
   noCharge: Boolean, bill: { type: Id, default: null }, token: { type: String, required: true, unique: true, default: () => randomBytes(16).toString('base64url') },
   by: who, clientId: { type: String }, ask: { _id: false, text: String, by: who, at: Date }, edits: [{ _id: false, at: Date, by: who, was: Schema.Types.Mixed }], void: voided, sentAt: Date,
 }, stamps);
 entrySchema.index({ clientId: 1 }, { unique: true, partialFilterExpression: { clientId: { $type: 'string' } } });
-entrySchema.index({ hotel: 1, date: -1 }); entrySchema.index({ date: -1 }); entrySchema.index({ bill: 1, kind: 1 });
+entrySchema.index({ hotel: 1, date: -1 }); entrySchema.index({ date: -1 }); entrySchema.index({ bill: 1, kind: 1 }); entrySchema.index({ src: 1 });
 export const Entry = model('Entry', entrySchema);
 
 const billSchema = new Schema({
