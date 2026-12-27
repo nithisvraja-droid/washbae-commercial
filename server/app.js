@@ -158,7 +158,7 @@ app.patch('/api/item-types', owner, wrap(async (req, res) => {
 function hotelFields(b, h) {
   const set = (k, v) => { if (b[k] !== undefined) h[k] = v(b[k]); };
   set('name', (v) => text(v, 80, 'the hotel name', true)); set('contact', (v) => text(v, 60, 'contact person')); set('phone', (v) => C.phone(v)); set('address', (v) => text(v, 200, 'address')); set('gstin', C.gstin); set('notes', (v) => text(v, 300, 'notes'));
-  set('active', Boolean); set('type', (v) => { if (!['monthly', 'daily'].includes(v)) throw new InputError('Choose how this hotel is billed'); return v; });
+  set('active', Boolean); set('type', (v) => { if (!['monthly', 'plain', 'daily'].includes(v)) throw new InputError('Choose how this hotel is billed'); h.noGst = v === 'plain'; return v === 'plain' ? 'monthly' : v; });
   set('creditDays', (v) => { if (String(v).trim() === '') return undefined; const n = Number(v); if (!Number.isInteger(n) || n < 0 || n > 180) throw new InputError('Days to pay must be 0 to 180'); return n; });
   if (b.opening !== undefined) h.openingPaise = (b.openingSide === 'advance' ? -1 : 1) * optMoney(b.opening, 'opening balance');
 }
@@ -166,11 +166,11 @@ app.get('/api/hotels', owner, wrap(async (req, res) => {
   const [acc, stock] = await Promise.all([accounts(), linen()]); const pcs = {}; stock.forEach((r) => { pcs[r.hotel] = q2((pcs[r.hotel] || 0) + r.qty); });
   res.json(acc.map((a) => ({ ...a.hotel, duePaise: a.duePaise, latePaise: a.latePaise, advancePaise: a.advancePaise, lastPaid: a.lastPaid, linen: pcs[a.hotel._id] || 0 })).sort((a, b) => b.active - a.active || a.name.localeCompare(b.name)));
 }));
-app.post('/api/hotels', owner, wrap(async (req, res) => { const h = new Hotel(); hotelFields({ name: '', type: '', ...req.body }, h); await h.save(); log(req, 'Hotel added', 'setup', h.name, h.type === 'monthly' ? 'Monthly GST bill' : 'Daily cash bill'); res.status(201).json(h); }));
+app.post('/api/hotels', owner, wrap(async (req, res) => { const h = new Hotel(); hotelFields({ name: '', type: '', ...req.body }, h); await h.save(); log(req, 'Hotel added', 'setup', h.name, h.type === 'daily' ? 'Daily cash bill' : h.noGst ? 'Monthly bill, no GST' : 'Monthly GST bill'); res.status(201).json(h); }));
 app.patch('/api/hotels/:id', owner, wrap(async (req, res) => {
   const h = await need(Hotel, req.params.id, 'hotel'); const was = h.toObject(); hotelFields(req.body || {}, h); await h.save();
   if (was.name !== h.name) await Entry.updateMany({ hotel: h._id, bill: null }, { $set: { hotelName: h.name } });
-  const pick = (x) => ({ name: x.name, type: x.type, phone: x.phone, address: x.address, gstin: x.gstin, opening: x.openingPaise, creditDays: x.creditDays, active: x.active }); log(req, 'Hotel changed', 'setup', h.name, '', pick(was), pick(h)); res.json(h);
+  const pick = (x) => ({ name: x.name, type: x.type, noGst: Boolean(x.noGst), phone: x.phone, address: x.address, gstin: x.gstin, opening: x.openingPaise, creditDays: x.creditDays, active: x.active }); log(req, 'Hotel changed', 'setup', h.name, '', pick(was), pick(h)); res.json(h);
 }));
 app.put('/api/hotels/:id/rates', owner, wrap(async (req, res) => {
   const h = await need(Hotel, req.params.id, 'hotel'); const was = h.toObject().rates; const list = Array.isArray(req.body?.rates) ? req.body.rates : []; const known = new Set((await Item.find().select('_id').lean()).map((i) => String(i._id)));

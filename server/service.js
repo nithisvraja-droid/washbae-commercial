@@ -142,17 +142,18 @@ function readExtras(raw) {
 }
 /** The bill as it would be made now. Monthly hotels: every unbilled delivery up to `to`. Daily hotels: those of that day (and any missed before it). */
 const varying = async () => new Set((await Item.find({ varies: true }).select('_id').lean()).map((i) => String(i._id)));
+const kindOf = (h) => (h.type === 'monthly' && !h.noGst ? 'gst' : 'cash');
 export async function draft(hotelId, b = {}) {
   const s = await shop(); const h = (await need(Hotel, hotelId, 'hotel')).toObject();
-  const kind = h.type === 'monthly' ? 'gst' : 'cash'; const to = b.to ? day(b.to) : today();
+  const monthly = h.type === 'monthly'; const kind = kindOf(h); const to = b.to ? day(b.to) : today();
   const entries = await Entry.find({ hotel: h._id, kind: 'out', bill: null, date: { $lte: to }, ...live }).select('-sign -edits').sort({ date: 1, no: 1 }).lean();
   const first = entries[0]?.date || to;
-  const from = kind === 'gst' && monthStart(monthOf(to)) < first ? monthStart(monthOf(to)) : first;
+  const from = monthly && monthStart(monthOf(to)) < first ? monthStart(monthOf(to)) : first;
   const typed = typeof b.amounts === 'string' ? JSON.parse(b.amounts || '{}') : b.amounts || {}; const amounts = Object.fromEntries(Object.entries(typed).filter(([, v]) => String(v ?? '').trim() !== '').map(([k, v]) => [k, money(v, 'amount')]));
   const { lines, missing, ask } = billLines(entries.filter((e) => !e.noCharge), await varying(), amounts); const extras = readExtras(b.extras);
   const totals = billTotals({ lines, extras, discountPaise: optMoney(b.discount, 'discount'), kind, gstRate: s.gstRate, interState: interState(s, h) });
   const last = to < today() ? to : today();
-  return { hotel: h, kind, from, to, date: last, dueDate: addDays(last, kind === 'gst' ? h.creditDays ?? s.creditDays : 0), entries, lines, extras, missing, ask, needsGstin: kind === 'gst' && !s.gstin, ...totals };
+  return { hotel: h, kind, from, to, date: last, dueDate: addDays(last, monthly ? h.creditDays ?? s.creditDays : 0), entries, lines, extras, missing, ask, needsGstin: kind === 'gst' && !s.gstin, ...totals };
 }
 export async function makeBill(hotelId, b, user) {
   return serial(hotelId, async () => {
@@ -167,7 +168,7 @@ export async function makeBill(hotelId, b, user) {
     if (date < d.entries.at(-1).date) throw new InputError(`The bill date cannot be before the last delivery (${showDay(d.entries.at(-1).date)})`);
     const h = d.hotel; const by = { id: user._id, name: user.name };
     const bill = await Bill.create({
-      no: await billNo(d.kind, date), kind: d.kind, date, dueDate: addDays(date, d.kind === 'gst' ? h.creditDays ?? s.creditDays : 0), from: d.from, to: d.to, hotel: h._id,
+      no: await billNo(d.kind, date), kind: d.kind, date, dueDate: addDays(date, h.type === 'monthly' ? h.creditDays ?? s.creditDays : 0), from: d.from, to: d.to, hotel: h._id,
       party: { name: h.name, contact: h.contact, phone: h.phone, address: h.address, gstin: h.gstin },
       shop: { shopName: s.shopName, address: s.address, phone: s.phone, email: s.email, gstin: d.kind === 'gst' ? s.gstin : '', sac: s.sac, upiId: s.upiId, bank: s.bank, terms: s.terms },
       lines: d.lines, extras: d.extras, grossPaise: d.grossPaise, discountPaise: d.discountPaise, taxablePaise: d.taxablePaise, gstRate: d.gstRate, cgstPaise: d.cgstPaise, sgstPaise: d.sgstPaise, igstPaise: d.igstPaise, roundOffPaise: d.roundOffPaise, totalPaise: d.totalPaise,
@@ -200,11 +201,11 @@ export async function toBill() {
   for (const e of await Entry.find({ kind: 'out', bill: null, ...live }).select('hotel date lines noCharge').sort({ date: 1 }).lean()) {
     const h = hotels.get(String(e.hotel)); if (!h) continue;
     const period = h.type === 'monthly' ? monthOf(e.date) : e.date; const k = `${h._id}|${period}`;
-    if (!groups.has(k)) groups.set(k, { hotel: h._id, name: h.name, type: h.type, period, to: h.type === 'monthly' ? monthEnd(period) : period, interState: interState(s, h), entries: [] });
+    if (!groups.has(k)) groups.set(k, { hotel: h._id, name: h.name, type: h.type, noGst: Boolean(h.noGst), period, to: h.type === 'monthly' ? monthEnd(period) : period, interState: interState(s, h), entries: [] });
     groups.get(k).entries.push(e);
   }
   return [...groups.values()].map(({ entries, interState: inter, ...g }) => {
-    const { lines, missing, ask } = billLines(entries.filter((e) => !e.noCharge), vs); const kind = g.type === 'monthly' ? 'gst' : 'cash';
+    const { lines, missing, ask } = billLines(entries.filter((e) => !e.noCharge), vs); const kind = kindOf(g);
     return { ...g, kind, deliveries: entries.length, pieces: q2(lines.reduce((n, l) => n + (l.unit === 'pc' ? l.qty : 0), 0)), missing, ask: ask.map((x) => x.name), ...billTotals({ lines, kind, gstRate: s.gstRate, interState: inter }) };
   }).sort((a, b) => a.period.localeCompare(b.period) || a.name.localeCompare(b.name));
 }

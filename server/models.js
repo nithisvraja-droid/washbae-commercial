@@ -31,6 +31,7 @@ export const Item = model('Item', new Schema({
 
 const hotelSchema = new Schema({
   name: { type: String, required: true, unique: true }, type: { type: String, enum: ['monthly', 'daily'], required: true }, // monthly: challans + GST bill; daily: cash bill, no GST
+  noGst: { type: Boolean, default: false }, // monthly, but billed without GST
   contact: { type: String, default: '' }, phone: { type: String, default: '' }, address: { type: String, default: '' }, gstin: { type: String, default: '' },
   rates: [{ _id: false, item: { type: Id, ref: 'Item' }, paise: Number }], // this hotel's own list; an item not here uses the common rate
   creditDays: Number, openingPaise: { type: Number, default: 0 }, notes: { type: String, default: '' }, active: { type: Boolean, default: true },

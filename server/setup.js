@@ -24,7 +24,7 @@ export async function setupOnce(raw) {
   all = await Item.find(); const hotels = await Hotel.find();
   for (const x of d.hotels || []) {
     const g = x.gstin ? gstin(x.gstin) : ''; let h = hotels.find((o) => (g && o.gstin === g) || hkey(o.name) === hkey(x.name));
-    if (!h) { h = new Hotel({ name: text(x.name, 80, 'hotel', true), type: x.type === 'daily' ? 'daily' : 'monthly' }); n.hotels += 1; }
+    if (!h) { h = new Hotel({ name: text(x.name, 80, 'hotel', true), type: x.type === 'daily' ? 'daily' : 'monthly', noGst: x.type === 'plain' }); n.hotels += 1; }
     for (const [k, v] of [['address', text(x.address, 200, 'address')], ['gstin', g], ['phone', x.phone ? contactNo(x.phone) : ''], ['contact', text(x.contact, 60, 'contact')]]) if (v && !h[k]) { h[k] = v; if (!h.isNew) n.filled += 1; }
     for (const [name, rate] of Object.entries(x.rates || {})) { const it = find(name); if (!it) throw new Error(`No item called ${name}`); if (!h.rates.some((r) => String(r.item) === String(it._id))) { h.rates.push({ item: it._id, paise: money(String(rate), 'rate') }); n.rates += 1; } }
     await h.save();
