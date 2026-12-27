@@ -83,3 +83,10 @@ for (const asleep of ['loading', 'holding']) test(`the server is asleep (${aslee
     const read = async () => (await o.read(`/api/entries?hotel=${h._id}`)).map((e) => `${e.kind} ${e.pieces}`).sort(); await expect.poll(read, { timeout: 45000 }).toEqual(['in 12', 'out 5']); await expect(page.locator('#sync')).toBeHidden(); await page.goto(`${s.url}/#/`); await page.reload(); await expect(page.locator('#mine .o')).toHaveCount(2); expect(await read()).toEqual(['in 12', 'out 5']);
   } finally { await page.close(); s.close(); }
 });
+
+test('the owner adds an item with a new type, renames the type, moves it and deletes it', async ({ page }) => {
+  const nm = `Sofa ${uniq()}`, ty = `Lobby ${uniq()}`; const d = page.getByRole('dialog').last(); await login(page, '4321'); await page.goto('/#/items'); await page.getByRole('button', { name: 'Add an item', exact: true }).click(); await d.locator('[name=name]').fill(nm); await d.locator('[name=group]').fill(ty); await d.locator('[name=rate]').fill('25'); await d.getByRole('button', { name: 'Save' }).click();
+  const card = page.locator('#il .card', { hasText: nm }); await expect(card).toContainText(ty); await card.getByRole('button', { name: 'Rename type' }).click(); await d.locator('[name=to]').fill(`${ty} two`); await d.getByRole('button', { name: 'Save' }).click(); await expect(card).toContainText(`${ty} two`);
+  await page.getByRole('button', { name: 'Change order' }).click(); await card.getByRole('button', { name: 'Move this type up' }).click(); await page.getByRole('button', { name: 'Save this order' }).click(); await expect(page.locator('.toast')).toContainText('Order saved'); expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  await card.getByText(nm).click(); await page.locator('#del').click(); await d.getByRole('button', { name: 'Delete' }).click(); await expect(page.getByText(nm)).toHaveCount(0);
+});

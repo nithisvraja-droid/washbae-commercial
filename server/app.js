@@ -79,7 +79,7 @@ app.get('/api/session', wrap(async (req, res) => {
 // What the entry screens need. Labour gets names and counts only: no rates, dues or phone numbers.
 app.get('/api/boot', anyone, wrap(async (req, res) => {
   const o = req.user.role === 'owner'; const [hotels, items, stock] = await Promise.all([Hotel.find({ active: true }).sort({ name: 1 }).lean(), Item.find({ active: true }).sort({ sort: 1, name: 1 }).lean(), linen()]);
-  res.json({ today: today(), hotels: hotels.map((h) => ({ _id: h._id, name: h.name, type: h.type, items: (h.rates || []).map((r) => r.item), address: h.address, ...(o ? { phone: h.phone } : {}) })), items: items.map((i) => ({ _id: i._id, name: i.name, nameTa: i.nameTa, unit: i.unit })), linen: stock });
+  res.json({ today: today(), hotels: hotels.map((h) => ({ _id: h._id, name: h.name, type: h.type, items: (h.rates || []).map((r) => r.item), address: h.address, ...(o ? { phone: h.phone } : {}) })), items: C.arrange(items).map((i) => ({ _id: i._id, name: i.name, nameTa: i.nameTa, unit: i.unit, group: i.group || '' })), linen: stock });
 }));
 
 // ---------- inward and outward ----------
@@ -120,20 +120,38 @@ const sendChallan = async (e, res) => { file(res, `${e.no}.pdf`, 'application/pd
 app.get('/api/entries/:id/challan.pdf', anyone, wrap(async (req, res) => sendChallan((await readable(req)).toObject(), res)));
 
 // ---------- items and hotels ----------
-app.get('/api/items', owner, wrap(async (req, res) => res.json(await Item.find().sort({ sort: 1, name: 1 }).lean())));
+app.get('/api/items', owner, wrap(async (req, res) => {
+  const [L, used] = await Promise.all([Item.find().lean(), Entry.aggregate([{ $unwind: '$lines' }, { $group: { _id: '$lines.item' } }])]); const u = new Set(used.map((x) => String(x._id)));
+  res.json(C.arrange(L).map((i) => ({ ...i, group: i.group || '', used: u.has(String(i._id)) })));
+}));
 const rateIn = (v) => (String(v ?? '').trim() === '' ? null : money(v, 'rate'));
 app.post('/api/items', owner, wrap(async (req, res) => {
   const b = req.body || {}; const last = await Item.findOne().sort({ sort: -1 }).lean();
-  const it = await Item.create({ name: text(b.name, 50, 'the item name', true), nameTa: text(b.nameTa, 60, 'Tamil name'), unit: C.UNITS.includes(b.unit) ? b.unit : 'pc', ratePaise: rateIn(b.rate), sort: (last?.sort || 0) + 1 });
+  const it = await Item.create({ name: text(b.name, 50, 'the item name', true), nameTa: text(b.nameTa, 60, 'Tamil name'), unit: C.UNITS.includes(b.unit) ? b.unit : 'pc', group: text(b.group, 40, 'the type'), ratePaise: rateIn(b.rate), sort: (last?.sort || 0) + 1 });
   log(req, 'Item added', 'setup', it.name); res.status(201).json(it);
 }));
 app.patch('/api/items/:id', owner, wrap(async (req, res) => {
   const it = await need(Item, req.params.id, 'item'); const b = req.body || {}; const was = it.toObject();
-  if (b.name !== undefined) it.name = text(b.name, 50, 'the item name', true); if (b.nameTa !== undefined) it.nameTa = text(b.nameTa, 60, 'Tamil name');
+  if (b.name !== undefined) it.name = text(b.name, 50, 'the item name', true); if (b.nameTa !== undefined) it.nameTa = text(b.nameTa, 60, 'Tamil name'); if (b.group !== undefined) it.group = text(b.group, 40, 'the type');
   if (b.unit !== undefined && b.unit !== it.unit) { if (await Entry.exists({ 'lines.item': it._id })) throw new InputError('This item already has entries, so its unit cannot change. Add a new item instead.'); it.unit = C.UNITS.includes(b.unit) ? b.unit : it.unit; }
   if (b.rate !== undefined) it.ratePaise = rateIn(b.rate); if (b.active !== undefined) it.active = Boolean(b.active);
   await it.save(); const filled = b.rate !== undefined ? await reRate(await Hotel.find().lean()) : 0;
-  log(req, 'Item changed', 'setup', it.name, '', { name: was.name, rate: was.ratePaise, active: was.active }, { name: it.name, rate: it.ratePaise, active: it.active }); res.json({ ...it.toObject(), filled });
+  log(req, 'Item changed', 'setup', it.name, '', { name: was.name, type: was.group, rate: was.ratePaise, active: was.active }, { name: it.name, type: it.group, rate: it.ratePaise, active: it.active }); res.json({ ...it.toObject(), filled });
+}));
+// Only an item that was never used can be deleted. One with entries is switched off, so old challans and bills stay whole.
+app.delete('/api/items/:id', owner, wrap(async (req, res) => {
+  const it = await need(Item, req.params.id, 'item'); if (await Entry.exists({ 'lines.item': it._id })) throw new InputError('This item is already in entries, so it cannot be deleted. Switch off "In use" and it will not be shown any more.', { status: 409 });
+  for (const h of await Hotel.find({ 'rates.item': it._id })) { h.rates = h.rates.filter((x) => String(x.item) !== String(it._id)); await h.save(); }
+  await Item.deleteOne({ _id: it._id }); log(req, 'Item deleted', 'setup', it.name); res.json({ ok: true });
+}));
+app.put('/api/items-order', owner, wrap(async (req, res) => {
+  const ids = (Array.isArray(req.body?.ids) ? req.body.ids : []).map(String); const all = (await Item.find().select('_id').lean()).map((i) => String(i._id));
+  if (ids.length !== all.length || new Set(ids).size !== all.length || !all.every((i) => ids.includes(i))) throw new InputError('The list has changed meanwhile. Open the page again.', { status: 409 });
+  for (const [n, id] of ids.entries()) await Item.updateOne({ _id: id }, { $set: { sort: n + 1 } }); log(req, 'Item order changed', 'setup'); res.json({ ok: true });
+}));
+// Renames a type everywhere. Giving the name of another type joins the two.
+app.patch('/api/item-types', owner, wrap(async (req, res) => {
+  const from = text(req.body?.from, 40, 'the type'), to = text(req.body?.to, 40, 'the type'); const n = (await Item.updateMany({ group: from }, { $set: { group: to } })).modifiedCount; log(req, 'Item type renamed', 'setup', from || 'No type', to || 'No type'); res.json({ changed: n });
 }));
 function hotelFields(b, h) {
   const set = (k, v) => { if (b[k] !== undefined) h[k] = v(b[k]); };
@@ -159,7 +177,7 @@ app.put('/api/hotels/:id/rates', owner, wrap(async (req, res) => {
 }));
 app.get('/api/hotels/:id', owner, wrap(async (req, res) => {
   const [a] = await accounts(oid(req.params.id, 'hotel')); if (!a) throw new InputError('This hotel was not found');
-  const [stock, items, recent, open] = await Promise.all([linen(req.params.id), Item.find().sort({ sort: 1 }).lean(), Entry.find({ hotel: a.hotel._id }).select('-sign -edits').sort({ date: -1, createdAt: -1 }).limit(12).lean(), Entry.find({ hotel: a.hotel._id, kind: 'out', bill: null, ...live }).select('lines noCharge').lean()]);
+  const [stock, items, recent, open] = await Promise.all([linen(req.params.id), Item.find().lean().then(C.arrange), Entry.find({ hotel: a.hotel._id }).select('-sign -edits').sort({ date: -1, createdAt: -1 }).limit(12).lean(), Entry.find({ hotel: a.hotel._id, kind: 'out', bill: null, ...live }).select('lines noCharge').lean()]);
   res.json({ ...a, bills: a.bills.sort((x, y) => y.date.localeCompare(x.date) || y.no.localeCompare(x.no)), payments: undefined, credits: undefined, items, linen: stock.map((r) => ({ ...r, name: items.find((i) => String(i._id) === r.item)?.name, unit: items.find((i) => String(i._id) === r.item)?.unit })), recent: recent.map((e) => entryView(req, e)), unbilledPaise: open.reduce((n, e) => n + valueOf(e), 0), unbilledCount: open.length });
 }));
 async function ledgerOf(req) { const q = req.query; const [a] = await accounts(oid(req.params.id, 'hotel')); if (!a) throw new InputError('This hotel was not found'); const to = q.to ? C.day(q.to) : today(); const from = q.from ? C.day(q.from) : ''; return { a, from, to, l: C.ledger({ openingPaise: a.hotel.openingPaise, bills: a.bills, payments: a.payments, credits: a.credits }, from, to) }; }

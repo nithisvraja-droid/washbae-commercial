@@ -203,6 +203,11 @@ export function cashBook({ startDate = '', openingCash = 0, openingBank = 0, mov
 export const CATEGORIES = [['material', 'Raw materials'], ['salary', 'Labour salary'], ['rent', 'Rent'], ['eb', 'Electricity (EB)'], ['water', 'Water'], ['fuel', 'Fuel and transport'], ['repair', 'Repairs and service'], ['packing', 'Packing'], ['other', 'Other']];
 export const categoryName = (k) => CATEGORIES.find((c) => c[0] === k)?.[1] || k;
 export const UNITS = ['pc', 'kg'];
+/** Items in the owner's order, with each type kept together. A type stands where its first item stands. */
+export function arrange(items) {
+  const L = [...items].sort((a, b) => a.sort - b.sort || a.name.localeCompare(b.name)); const at = new Map(); L.forEach((i, n) => { const g = i.group || ''; if (!at.has(g)) at.set(g, n); });
+  return L.map((i, n) => [at.get(i.group || ''), n, i]).sort((a, b) => a[0] - b[0] || a[1] - b[1]).map((x) => x[2]);
+}
 export const csv = (rows) => `\ufeff${rows.map((r) => r.map((v) => { let s = String(v ?? ''); if (/^[=+\-@\t]/.test(s) && !/^-?[\d.]+$/.test(s)) s = `'${s}`; return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s; }).join(',')).join('\r\n')}`;
 export const upiLink = (upi, name, paise, note) => `upi://pay?${new URLSearchParams({ pa: upi, pn: name, am: (paise / 100).toFixed(2), cu: 'INR', tn: note })}`;
 export const waLink = (phone10, msg) => `https://wa.me/${phone10 ? `91${phone10}` : ''}?text=${encodeURIComponent(msg)}`;

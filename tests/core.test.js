@@ -60,3 +60,4 @@ test('nightly copies: due from 2 in the morning, two weeks and one a month are k
   const big = toDrop(list.map((b) => ({ ...b, bytes: 20 * 1024 * 1024 })), '2026-12-26'); assert.equal(list.length - big.length, 3);
 });
 test("the shop's GSTIN and address given on Render are valid", () => { assert.equal(C.gstin('33AADCW7691M1ZO'), '33AADCW7691M1ZO'); });
+test('items stay together by type, in the owner\'s order', () => { assert.deepEqual(C.arrange([{ name: 'C', sort: 3, group: 'X' }, { name: 'A', sort: 1, group: 'X' }, { name: 'B', sort: 2, group: 'Y' }, { name: 'D', sort: 4 }]).map((i) => i.name), ['A', 'C', 'B', 'D']); });

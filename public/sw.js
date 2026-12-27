@@ -2,7 +2,7 @@
 // Network first: staff always get the newest version. The stored copy is used offline, and when the server is asleep and
 // has not answered in 3 seconds. The host's own "loading" page is never stored or shown in place of the app.
 // Live data (API, bill pages, tags) is never stored here; entries made offline wait inside the app.
-const CACHE = 'washbae-commercial-v3';
+const CACHE = 'washbae-commercial-v4';
 const SHELL = ['/', '/fonts.css', '/icon-192.png', '/icon-512.png', '/manifest.webmanifest'];
 
 const ours = (r) => r.ok && !r.redirected && r.headers.get('x-app') === 'washbae-commercial';

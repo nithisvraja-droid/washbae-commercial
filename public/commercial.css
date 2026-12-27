@@ -48,3 +48,4 @@ body.pub main { max-width: 520px; padding-top: 34px; } .publogo { display: block
 .keybox{font-family:ui-monospace,Menlo,Consolas,monospace;overflow-wrap:anywhere;user-select:all;padding:12px 14px;border:1px solid var(--line);border-radius:12px}
 #bkp details{margin-top:12px}#bkp summary{cursor:pointer;padding:8px 0;color:var(--muted)}
 #bkp .kv{align-items:center}#bkp .kv .btn{flex:none}
+.qhead{font-size:13px;font-weight:650;color:var(--gold-ink);margin:0;padding:16px 0 6px;grid-column:1/-1}.qhead:first-child{padding-top:2px}.qhead+.qrow{border-top:0}.mv{display:flex;gap:6px}.addin{display:block;padding:12px 0 2px}.link.danger{color:var(--warn);padding:12px 0}#il .ctitle{display:flex;justify-content:space-between;align-items:center;gap:10px}

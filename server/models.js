@@ -24,7 +24,7 @@ export const Settings = model('Settings', new Schema({
 
 // What is washed. No starting prices: a made-up rate on a real bill is worse than a question.
 export const Item = model('Item', new Schema({
-  name: { type: String, required: true, unique: true }, nameTa: { type: String, default: '' }, unit: { type: String, enum: ['pc', 'kg'], default: 'pc' },
+  name: { type: String, required: true, unique: true }, nameTa: { type: String, default: '' }, unit: { type: String, enum: ['pc', 'kg'], default: 'pc' }, group: String, // the owner's own types: Bedroom, Restaurant...
   ratePaise: { type: Number, default: null }, sort: { type: Number, default: 0 }, active: { type: Boolean, default: true },
 }, stamps));
 
@@ -105,13 +105,15 @@ export const expenseNo = async () => `EX-${pad(await next('EX'))}`;
 export const cashNo = async () => `CE-${pad(await next('CE'))}`;
 
 export const STARTING_ITEMS = [['Bed sheet, single', 'பெட்ஷீட் (சிங்கிள்)'], ['Bed sheet, double', 'பெட்ஷீட் (டபுள்)'], ['Pillow cover', 'தலையணை உறை'], ['Duvet cover', 'டூவெட் கவர்'], ['Blanket', 'போர்வை'], ['Bath towel', 'குளியல் டவல்'], ['Hand towel', 'கை டவல்'], ['Face towel', 'முக டவல்'], ['Bath mat', 'பாத் மேட்'], ['Table cloth', 'மேஜை விரிப்பு'], ['Napkin', 'நாப்கின்'], ['Curtain', 'திரை'], ['Staff shirt', 'ஊழியர் சட்டை'], ['Staff pant', 'ஊழியர் பேண்ட்'], ['Apron', 'ஏப்ரன்'], ['Mixed linen (by weight)', 'கலவை துணி (எடை)', 'kg']];
+const STARTING_GROUPS = [['Bedroom', 5], ['Bathroom', 4], ['Restaurant and hall', 3], ['Staff uniform', 3], ['By weight', 1]].flatMap(([g, n]) => Array(n).fill(g)); const groupOf = new Map(STARTING_ITEMS.map(([n], i) => [n, STARTING_GROUPS[i]]));
 export const STARTING_MATERIALS = [['Detergent', 'kg'], ['Bleach', 'litre'], ['Softener', 'litre'], ['Starch', 'kg'], ['Packing cover', 'pc']];
 export async function seed() {
   if (!(await Settings.findById('shop'))) await Settings.create({ _id: 'shop', secret: randomBytes(32).toString('hex') });
   // Business details given on Render (SHOP_ADDRESS, SHOP_PHONE, SHOP_GSTIN) fill the fields that are still empty. What the owner typed is never touched.
   const shop = await Settings.findById('shop').lean(); const given = { address: text(process.env.SHOP_ADDRESS || '', 250, 'address'), phone: String(process.env.SHOP_PHONE || '').replace(/[^\d+ ]/g, ''), gstin: process.env.SHOP_GSTIN ? gstin(process.env.SHOP_GSTIN) : '' };
   const fill = Object.fromEntries(Object.entries(given).filter(([k, v]) => v && !shop[k])); if (Object.keys(fill).length) await Settings.updateOne({ _id: 'shop' }, { $set: fill });
-  if (!(await Item.countDocuments())) for (const [i, [name, nameTa, unit = 'pc']] of STARTING_ITEMS.entries()) await Item.create({ name, nameTa, unit, sort: i + 1 });
+  if (!(await Item.countDocuments())) for (const [i, [name, nameTa, unit = 'pc']] of STARTING_ITEMS.entries()) await Item.create({ name, nameTa, unit, group: groupOf.get(name), sort: i + 1 });
+  for (const i of await Item.find({ group: { $exists: false } }).lean()) await Item.updateOne({ _id: i._id }, { $set: { group: groupOf.get(i.name) || '' } }); // items made before types existed
   if (!(await Material.countDocuments())) for (const [name, unit] of STARTING_MATERIALS) await Material.create({ name, unit });
 }
 // Nightly copies. Not in ALL: a backup must not contain the backups.
